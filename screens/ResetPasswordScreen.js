@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 
 import {
@@ -14,57 +13,137 @@ import {
 
 import { LockKeyhole } from 'lucide-react-native';
 
-import AuthInput from '../components/AuthInput';
-import { useAppTheme } from '../store/ThemeContext';
+import AppInput from '../components/ui/AppInput';
+import AppButton from '../components/ui/AppButton';
+import AppCard from '../components/ui/AppCard';
 
-export default function ResetPasswordScreen({ navigation, route }) {
-    const { palette, theme } = useAppTheme();
+import { useAppTheme } from '../store/ThemeContext';
+import { useUserStore } from '../store/useUserStore';
+
+export default function ResetPasswordScreen({
+    navigation,
+    route
+}) {
+
+    const { palette } = useAppTheme();
+
+    const users = useUserStore(state => state.users);
+
+    const hasHydrated = useUserStore(
+        state => state.hasHydrated
+    );
 
     // Получаем логин с предыдущего экрана
-    const login = route.params?.login || '';
+
+    const login = route?.params?.login ?? '';
+
+    // Проверяем существование аккаунта
+
+    const user = users.find(
+        item =>
+            item.login.toLowerCase() ===
+            login.trim().toLowerCase()
+    );
 
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
 
+    // Проверка нового пароля
+
     function handleSavePassword() {
 
+        if (!hasHydrated) {
+            return;
+        }
+
+        if (!login.trim()) {
+
+            Alert.alert(
+                'Ошибка',
+                'Не удалось получить логин. Вернитесь на предыдущий экран.'
+            );
+
+            return;
+        }
+
+        if (!user) {
+
+            Alert.alert(
+                'Ошибка',
+                'Пользователь не найден.'
+            );
+
+            return;
+        }
+
         if (!password || !confirmPassword) {
+
             Alert.alert(
                 'Новый пароль',
                 'Заполните все поля.'
             );
+
             return;
         }
 
         if (password.length < 6) {
+
             Alert.alert(
                 'Ошибка',
                 'Пароль должен содержать минимум 6 символов.'
             );
+
             return;
         }
 
         if (password !== confirmPassword) {
+
             Alert.alert(
                 'Ошибка',
                 'Пароли не совпадают.'
             );
+
             return;
         }
 
+        // Очистка введённых данных
+
+        setPassword('');
+        setConfirmPassword('');
+
+        // Демонстрационное восстановление пароля
+
         Alert.alert(
-            'Успешно!',
-            `Проверка пройдена для аккаунта ${login}. Сохранение нового пароля подключим позже.`,
+            'Проверка пройдена',
+            `Проверка полей для аккаунта ${user.login} завершена. Пароль не изменён. Сохранение будет доступно после подключения сервера.`,
             [
                 {
                     text: 'Продолжить',
-                    onPress: () => navigation.navigate('Login')
+
+                    onPress: () => {
+
+                        navigation.reset({
+                            index: 0,
+                            routes: [
+                                {
+                                    name: 'Login',
+
+                                    params: {
+                                        login: user.login
+                                    }
+                                }
+                            ]
+                        });
+
+                    }
                 }
             ]
         );
+
     }
 
     return (
+
         <KeyboardAvoidingView
             style={[
                 styles.container,
@@ -76,6 +155,7 @@ export default function ResetPasswordScreen({ navigation, route }) {
         >
 
             <ScrollView
+                style={styles.scrollView}
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -87,12 +167,14 @@ export default function ResetPasswordScreen({ navigation, route }) {
                     style={styles.backButton}
                     onPress={() => navigation.goBack()}
                 >
+
                     <Text style={[
                         styles.backText,
                         { color: palette.primary }
                     ]}>
                         ‹ Назад
                     </Text>
+
                 </TouchableOpacity>
 
                 {/* Иконка */}
@@ -101,11 +183,13 @@ export default function ResetPasswordScreen({ navigation, route }) {
                     styles.iconContainer,
                     { backgroundColor: palette.soft }
                 ]}>
+
                     <LockKeyhole
                         size={28}
                         color={palette.primary}
                         strokeWidth={1.8}
                     />
+
                 </View>
 
                 {/* Заголовок */}
@@ -124,15 +208,15 @@ export default function ResetPasswordScreen({ navigation, route }) {
                     Придумайте новый пароль для своего аккаунта.
                 </Text>
 
-                {/* Проверка передачи логина */}
+                {/* Аккаунт */}
 
-                <View style={[
-                    styles.accountContainer,
-                    {
-                        backgroundColor: palette.surface,
-                        borderColor: palette.border
-                    }
-                ]}>
+                <AppCard
+                    variant="default"
+                    padding={12}
+                    radius={12}
+                    style={styles.accountContainer}
+                >
+
                     <Text style={[
                         styles.accountLabel,
                         { color: palette.secondary }
@@ -142,31 +226,54 @@ export default function ResetPasswordScreen({ navigation, route }) {
 
                     <Text style={[
                         styles.accountLogin,
-                        { color: palette.primary }
+                        {
+                            color: user
+                                ? palette.primary
+                                : palette.error || '#C64545'
+                        }
                     ]}>
-                        {login || 'Логин не получен'}
+                        {!hasHydrated
+                            ? 'Загрузка...'
+                            : user
+                                ? user.login
+                                : 'Аккаунт не найден'}
                     </Text>
-                </View>
+
+                </AppCard>
 
                 {/* Поля пароля */}
 
                 <View style={styles.form}>
 
-                    <AuthInput
+                    <AppInput
                         label="Новый пароль"
                         placeholder="Введите новый пароль"
                         value={password}
                         onChangeText={setPassword}
                         secure
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Подтверждение пароля"
                         placeholder="Повторите новый пароль"
                         value={confirmPassword}
                         onChangeText={setConfirmPassword}
                         secure
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
+
+                    <Text style={[
+                        styles.hint,
+                        { color: palette.secondary }
+                    ]}>
+                        Демонстрационный режим: проверяется
+                        корректность заполнения полей.
+                        Новый пароль пока не сохраняется.
+                        Используйте тестовые данные.
+                    </Text>
 
                 </View>
 
@@ -174,38 +281,32 @@ export default function ResetPasswordScreen({ navigation, route }) {
 
                 <View style={styles.bottomContainer}>
 
-                    <TouchableOpacity
-                        style={[
-                            styles.saveButton,
-                            { backgroundColor: palette.primary }
-                        ]}
+                    <AppButton
+                        title="Проверить пароль"
+                        variant="primary"
+                        size="md"
                         onPress={handleSavePassword}
-                        activeOpacity={0.8}
-                    >
-
-                        <Text style={[
-                            styles.buttonText,
-                            {
-                                color: theme === 'dark'
-                                    ? palette.background
-                                    : '#FFFFFF'
-                            }
-                        ]}>
-                            Сохранить пароль
-                        </Text>
-
-                    </TouchableOpacity>
+                        disabled={!hasHydrated}
+                        style={styles.saveButton}
+                    />
 
                 </View>
 
             </ScrollView>
 
         </KeyboardAvoidingView>
+
     );
+
 }
 
 const styles = StyleSheet.create({
+
     container: {
+        flex: 1
+    },
+
+    scrollView: {
         flex: 1
     },
 
@@ -250,9 +351,6 @@ const styles = StyleSheet.create({
     },
 
     accountContainer: {
-        padding: 12,
-        borderRadius: 12,
-        borderWidth: 1,
         marginTop: 22,
         marginBottom: 8
     },
@@ -272,6 +370,13 @@ const styles = StyleSheet.create({
         marginTop: 18
     },
 
+    hint: {
+        fontSize: 11,
+        lineHeight: 17,
+        fontFamily: 'Manrope_400Regular',
+        marginTop: 16
+    },
+
     bottomContainer: {
         marginTop: 'auto',
         paddingTop: 30
@@ -280,13 +385,7 @@ const styles = StyleSheet.create({
     saveButton: {
         width: '100%',
         height: 48,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center'
-    },
-
-    buttonText: {
-        fontSize: 14,
-        fontFamily: 'Manrope_600SemiBold'
+        borderRadius: 16
     }
+
 });

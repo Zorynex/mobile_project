@@ -41,6 +41,7 @@ import ProfileScreen from '../screens/ProfileScreen';
 // Тестирование компонентов
 
 import ComponentTestScreen from '../screens/ComponentTestScreen';
+import ContentStoreTestScreen from '../screens/ContentStoreTestScreen';
 
 // Контексты
 
@@ -174,7 +175,7 @@ export default function AppNavigator() {
                     <NavigationContainer theme={navigationTheme}>
 
                         <Stack.Navigator
-                            initialRouteName="InputTest"
+                            initialRouteName="Main"
 
                             screenOptions={{
                                 headerShown: false,
@@ -240,12 +241,18 @@ export default function AppNavigator() {
                                 component={ResetPasswordScreen}
                             />
 
-                            {/* Временный экран тестирования */}
+                            {/* Временные экраны тестирования */}
 
                             <Stack.Screen
                                 name="InputTest"
                                 component={ComponentTestScreen}
                             />
+
+                             <Stack.Screen
+                                name="ContentStoreTest"
+                                component={ContentStoreTestScreen}
+                            />
+                            
 
                         </Stack.Navigator>
 

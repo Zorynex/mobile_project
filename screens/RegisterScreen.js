@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 
 import {
@@ -13,12 +12,24 @@ import {
 } from 'react-native';
 
 import BrandLogo from '../components/BrandLogo';
-import AuthInput from '../components/AuthInput';
+
+import AppInput from '../components/ui/AppInput';
+import AppButton from '../components/ui/AppButton';
 
 import { useAppTheme } from '../store/ThemeContext';
+import { useUserStore } from '../store/useUserStore';
 
 export default function RegisterScreen({ navigation }) {
-    const { palette, theme } = useAppTheme();
+
+    const { palette } = useAppTheme();
+
+    const registerUser = useUserStore(
+        state => state.registerUser
+    );
+
+    const hasHydrated = useUserStore(
+        state => state.hasHydrated
+    );
 
     const [name, setName] = useState('');
     const [login, setLogin] = useState('');
@@ -26,7 +37,10 @@ export default function RegisterScreen({ navigation }) {
     const [confirmPassword, setConfirmPassword] = useState('');
     const [secretWord, setSecretWord] = useState('');
 
+    // Обработка регистрации
+
     function handleRegister() {
+
         if (
             !name.trim() ||
             !login.trim() ||
@@ -34,53 +48,97 @@ export default function RegisterScreen({ navigation }) {
             !confirmPassword ||
             !secretWord.trim()
         ) {
+
             Alert.alert(
                 'Регистрация',
                 'Заполните все поля.'
             );
+
             return;
+
         }
 
         if (password !== confirmPassword) {
+
             Alert.alert(
                 'Ошибка',
                 'Пароли не совпадают.'
             );
+
             return;
+
         }
 
         if (password.length < 6) {
+
             Alert.alert(
                 'Ошибка',
                 'Пароль должен содержать минимум 6 символов.'
             );
+
             return;
+
         }
+
+        // Создание локального профиля через Zustand
+
+        const result = registerUser(
+            name,
+            login
+        );
+
+        if (!result.success) {
+
+            Alert.alert(
+                'Ошибка',
+                result.message
+            );
+
+            return;
+
+        }
+
+        // Очищаем тестовые учётные данные
+
+        setPassword('');
+        setConfirmPassword('');
+        setSecretWord('');
 
         Alert.alert(
             'Регистрация',
-            'Проверка пройдена! Сохранение аккаунта будет подключено позже.',
+            'Локальный профиль успешно создан!',
             [
                 {
                     text: 'Продолжить',
-                    onPress: () => navigation.navigate('Login')
+
+                    onPress: () => navigation.navigate(
+                        'Login',
+                        {
+                            login: result.user.login
+                        }
+                    )
                 }
             ]
         );
+
     }
 
     return (
+
         <KeyboardAvoidingView
             style={[
                 styles.container,
                 { backgroundColor: palette.background }
             ]}
             behavior={
-                Platform.OS === 'ios' ? 'padding' : undefined
+                Platform.OS === 'ios'
+                    ? 'padding'
+                    : 'height'
             }
         >
 
             <ScrollView
+                style={styles.scrollView}
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -92,12 +150,14 @@ export default function RegisterScreen({ navigation }) {
                     style={styles.backButton}
                     onPress={() => navigation.goBack()}
                 >
+
                     <Text style={[
                         styles.backText,
                         { color: palette.primary }
                     ]}>
                         ‹ Назад
                     </Text>
+
                 </TouchableOpacity>
 
                 {/* Логотип */}
@@ -131,53 +191,64 @@ export default function RegisterScreen({ navigation }) {
                     Начните вдохновлять себя.
                 </Text>
 
-                {/* Форма */}
+                {/* Форма регистрации */}
 
                 <View style={styles.form}>
 
-                    <AuthInput
+                    <AppInput
                         label="Ваше имя"
                         placeholder="Введите имя"
                         value={name}
                         onChangeText={setName}
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Логин"
                         placeholder="Придумайте логин"
                         value={login}
                         onChangeText={setLogin}
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Пароль"
                         placeholder="Придумайте пароль"
                         value={password}
                         onChangeText={setPassword}
                         secure
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Подтверждение пароля"
                         placeholder="Повторите пароль"
                         value={confirmPassword}
                         onChangeText={setConfirmPassword}
                         secure
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Кодовое слово"
                         placeholder="Придумайте кодовое слово"
                         value={secretWord}
                         onChangeText={setSecretWord}
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
                     <Text style={[
                         styles.hint,
                         { color: palette.secondary }
                     ]}>
-                        Понадобится для восстановления пароля.
-                        Запомните его.
+                        Демонстрационный режим: пароль и кодовое
+                        слово пока не сохраняются.
+                        Используйте тестовые данные.
                     </Text>
 
                 </View>
@@ -186,27 +257,14 @@ export default function RegisterScreen({ navigation }) {
 
                 <View style={styles.bottomContainer}>
 
-                    <TouchableOpacity
-                        style={[
-                            styles.registerButton,
-                            { backgroundColor: palette.primary }
-                        ]}
+                    <AppButton
+                        title="Зарегистрироваться"
+                        variant="primary"
+                        size="md"
                         onPress={handleRegister}
-                        activeOpacity={0.8}
-                    >
-
-                        <Text style={[
-                            styles.buttonText,
-                            {
-                                color: theme === 'dark'
-                                    ? palette.background
-                                    : '#FFFFFF'
-                            }
-                        ]}>
-                            Зарегистрироваться
-                        </Text>
-
-                    </TouchableOpacity>
+                        disabled={!hasHydrated}
+                        style={styles.registerButton}
+                    />
 
                     <Text style={[
                         styles.accountText,
@@ -217,7 +275,9 @@ export default function RegisterScreen({ navigation }) {
 
                     <TouchableOpacity
                         style={styles.loginButton}
-                        onPress={() => navigation.navigate('Login')}
+                        onPress={() =>
+                            navigation.navigate('Login')
+                        }
                     >
 
                         <Text style={[
@@ -234,11 +294,18 @@ export default function RegisterScreen({ navigation }) {
             </ScrollView>
 
         </KeyboardAvoidingView>
+
     );
+
 }
 
 const styles = StyleSheet.create({
+
     container: {
+        flex: 1
+    },
+
+    scrollView: {
         flex: 1
     },
 
@@ -302,14 +369,7 @@ const styles = StyleSheet.create({
     registerButton: {
         width: '100%',
         height: 48,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center'
-    },
-
-    buttonText: {
-        fontSize: 13,
-        fontFamily: 'Manrope_600SemiBold'
+        borderRadius: 16
     },
 
     accountText: {
@@ -327,4 +387,5 @@ const styles = StyleSheet.create({
         fontSize: 13,
         fontFamily: 'Manrope_500Medium'
     }
+
 });

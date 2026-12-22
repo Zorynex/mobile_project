@@ -1,5 +1,4 @@
-
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 import {
     View,
@@ -13,18 +12,39 @@ import {
 } from 'react-native';
 
 import BrandLogo from '../components/BrandLogo';
-import AuthInput from '../components/AuthInput';
+import AppInput from '../components/ui/AppInput';
+import AppButton from '../components/ui/AppButton';
 
 import { useAppTheme } from '../store/ThemeContext';
+import { useUserStore } from '../store/useUserStore';
 
-export default function LoginScreen({ navigation }) {
-    const { palette, theme } = useAppTheme();
+export default function LoginScreen({ navigation, route }) {
 
-    const [login, setLogin] = useState('');
+    const { palette } = useAppTheme();
+
+    const loginUser = useUserStore(state => state.loginUser);
+    const hasHydrated = useUserStore(state => state.hasHydrated);
+
+    const incomingLogin = route?.params?.login;
+
+    const [login, setLogin] = useState(incomingLogin ?? '');
     const [password, setPassword] = useState('');
 
+    // Получение логина после регистрации
+
+    useEffect(() => {
+        if (typeof incomingLogin === 'string') {
+            setLogin(incomingLogin);
+            setPassword('');
+        }
+    }, [incomingLogin]);
+
+    // Обработка входа
+
     function handleLogin() {
+
         if (!login.trim() || !password) {
+
             Alert.alert(
                 'Вход',
                 'Введите логин и пароль.'
@@ -33,25 +53,41 @@ export default function LoginScreen({ navigation }) {
             return;
         }
 
-        // Временный вход для проверки навигации
+        const result = loginUser(login);
+
+        if (!result.success) {
+
+            Alert.alert(
+                'Вход',
+                result.message
+            );
+
+            return;
+        }
+
+        setPassword('');
+
         navigation.reset({
             index: 0,
             routes: [{ name: 'Main' }]
         });
+
     }
 
     return (
+
         <KeyboardAvoidingView
             style={[
                 styles.container,
                 { backgroundColor: palette.background }
             ]}
             behavior={
-                Platform.OS === 'ios' ? 'padding' : undefined
+                Platform.OS === 'ios' ? 'padding' : 'height'
             }
         >
 
             <ScrollView
+                style={{ flex: 1 }}
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -92,25 +128,33 @@ export default function LoginScreen({ navigation }) {
 
                 <View style={styles.form}>
 
-                    <AuthInput
+                    <AppInput
                         label="Логин"
                         placeholder="Введите логин"
                         value={login}
                         onChangeText={setLogin}
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Пароль"
                         placeholder="Введите пароль"
                         value={password}
                         onChangeText={setPassword}
-                        secure={true}
+                        secure
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
+
+                    {/* Восстановление пароля */}
 
                     <TouchableOpacity
                         style={styles.forgotButton}
                         onPress={() =>
-                            navigation.navigate('ForgotPassword')
+                            navigation.navigate('ForgotPassword', {
+                                login: login.trim()
+                            })
                         }
                     >
 
@@ -123,33 +167,28 @@ export default function LoginScreen({ navigation }) {
 
                     </TouchableOpacity>
 
+                    <Text style={[
+                        styles.hint,
+                        { color: palette.secondary }
+                    ]}>
+                        Демонстрационный режим: пароль пока не
+                        проверяется. Используйте тестовые данные.
+                    </Text>
+
                 </View>
 
                 {/* Нижняя часть экрана */}
 
                 <View style={styles.bottomContainer}>
 
-                    <TouchableOpacity
-                        style={[
-                            styles.loginButton,
-                            { backgroundColor: palette.primary }
-                        ]}
+                    <AppButton
+                        title="Войти"
+                        variant="primary"
+                        size="md"
                         onPress={handleLogin}
-                        activeOpacity={0.8}
-                    >
-
-                        <Text style={[
-                            styles.loginButtonText,
-                            {
-                                color: theme === 'dark'
-                                    ? palette.background
-                                    : '#FFFFFF'
-                            }
-                        ]}>
-                            Войти
-                        </Text>
-
-                    </TouchableOpacity>
+                        disabled={!hasHydrated}
+                        style={styles.loginButton}
+                    />
 
                     <Text style={[
                         styles.accountText,
@@ -179,10 +218,13 @@ export default function LoginScreen({ navigation }) {
             </ScrollView>
 
         </KeyboardAvoidingView>
+
     );
+
 }
 
 const styles = StyleSheet.create({
+
     container: {
         flex: 1
     },
@@ -233,6 +275,13 @@ const styles = StyleSheet.create({
         fontFamily: 'Manrope_500Medium'
     },
 
+    hint: {
+        fontSize: 11,
+        lineHeight: 17,
+        fontFamily: 'Manrope_400Regular',
+        marginTop: 16
+    },
+
     bottomContainer: {
         marginTop: 'auto',
         paddingTop: 32,
@@ -242,14 +291,7 @@ const styles = StyleSheet.create({
     loginButton: {
         width: '100%',
         height: 48,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center'
-    },
-
-    loginButtonText: {
-        fontSize: 14,
-        fontFamily: 'Manrope_600SemiBold'
+        borderRadius: 16
     },
 
     accountText: {
@@ -267,4 +309,5 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontFamily: 'Manrope_500Medium'
     }
+
 });

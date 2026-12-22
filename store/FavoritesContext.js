@@ -1,72 +1,114 @@
-
 import React, {
     createContext,
-    useContext,
-    useState
+    useContext
 } from 'react';
+
+import { useContentStore } from './useContentStore';
 
 const FavoritesContext = createContext(null);
 
 export function FavoritesProvider({ children }) {
-    const [favorites, setFavorites] = useState([]);
 
-    // Проверяем, находится ли материал в избранном
+    // Получаем данные из Zustand
+
+    const items = useContentStore(
+        state => state.items
+    );
+
+    const favoriteIds = useContentStore(
+        state => state.favorites
+    );
+
+    const hasHydrated = useContentStore(
+        state => state.hasHydrated
+    );
+
+    const toggleStoreFavorite = useContentStore(
+        state => state.toggleFavorite
+    );
+
+    // Получаем полные объекты избранных материалов
+
+    const favorites = favoriteIds
+
+        .map(id => items.find(
+            item => item.id === id
+        ))
+
+        .filter(Boolean)
+
+        .map(item => ({
+
+            ...item,
+
+            category: item.category.name
+
+        }));
+
+    // Проверяем наличие материала в избранном
+
     function isFavorite(id, type) {
+
         return favorites.some(
-            item => item.id === id && item.type === type
+            item =>
+                item.id === id &&
+                item.type === type
         );
+
     }
 
     // Добавляем или удаляем материал
+
     function toggleFavorite(item, type) {
-        setFavorites(previous => {
-            const exists = previous.some(
-                favorite =>
-                    favorite.id === item.id &&
-                    favorite.type === type
-            );
 
-            if (exists) {
-                return previous.filter(
-                    favorite =>
-                        !(
-                            favorite.id === item.id &&
-                            favorite.type === type
-                        )
-                );
-            }
+        if (!hasHydrated) return;
 
-            return [
-                ...previous,
-                {
-                    ...item,
-                    type
-                }
-            ];
-        });
+        const exists = items.some(
+            content =>
+                content.id === item.id &&
+                content.type === type
+        );
+
+        if (!exists) return;
+
+        toggleStoreFavorite(item.id);
+
     }
 
     return (
+
         <FavoritesContext.Provider
             value={{
+
                 favorites,
+
                 isFavorite,
+
                 toggleFavorite
+
             }}
         >
+
             {children}
+
         </FavoritesContext.Provider>
+
     );
+
 }
 
 export function useFavorites() {
+
     const context = useContext(FavoritesContext);
 
     if (!context) {
+
         throw new Error(
             'useFavorites must be used inside FavoritesProvider'
         );
+
     }
 
     return context;
+
 }

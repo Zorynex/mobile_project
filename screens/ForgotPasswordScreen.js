@@ -1,5 +1,4 @@
-
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 import {
     View,
@@ -14,17 +13,50 @@ import {
 
 import { KeyRound } from 'lucide-react-native';
 
-import AuthInput from '../components/AuthInput';
+import AppInput from '../components/ui/AppInput';
+import AppButton from '../components/ui/AppButton';
+
 import { useAppTheme } from '../store/ThemeContext';
+import { useUserStore } from '../store/useUserStore';
 
-export default function ForgotPasswordScreen({ navigation }) {
-    const { palette, theme } = useAppTheme();
+export default function ForgotPasswordScreen({
+    navigation,
+    route
+}) {
 
-    const [login, setLogin] = useState('');
+    const { palette } = useAppTheme();
+
+    const users = useUserStore(state => state.users);
+
+    const hasHydrated = useUserStore(
+        state => state.hasHydrated
+    );
+
+    const incomingLogin = route?.params?.login;
+
+    const [login, setLogin] = useState(
+        incomingLogin ?? ''
+    );
+
     const [secretWord, setSecretWord] = useState('');
 
+    // Получение логина с экрана входа
+
+    useEffect(() => {
+
+        if (typeof incomingLogin === 'string') {
+            setLogin(incomingLogin);
+            setSecretWord('');
+        }
+
+    }, [incomingLogin]);
+
+    // Проверка заполненности полей
+
     function handleContinue() {
+
         if (!login.trim() || !secretWord.trim()) {
+
             Alert.alert(
                 'Восстановление пароля',
                 'Заполните все поля.'
@@ -33,15 +65,42 @@ export default function ForgotPasswordScreen({ navigation }) {
             return;
         }
 
-        // Пока проверка демонстрационная.
-        // Реальная проверка будет подключена к БД.
+        if (!hasHydrated) {
+            return;
+        }
+
+        // Поиск зарегистрированного пользователя
+
+        const normalizedLogin =
+            login.trim().toLowerCase();
+
+        const user = users.find(
+            item =>
+                item.login.toLowerCase() === normalizedLogin
+        );
+
+        if (!user) {
+
+            Alert.alert(
+                'Восстановление пароля',
+                'Пользователь с таким логином не найден.'
+            );
+
+            return;
+        }
+
+        // Проверка кодового слова пока демонстрационная
+
+        setSecretWord('');
 
         navigation.navigate('ResetPassword', {
-            login: login.trim()
+            login: user.login
         });
+
     }
 
     return (
+
         <KeyboardAvoidingView
             style={[
                 styles.container,
@@ -53,6 +112,7 @@ export default function ForgotPasswordScreen({ navigation }) {
         >
 
             <ScrollView
+                style={styles.scrollView}
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -64,12 +124,14 @@ export default function ForgotPasswordScreen({ navigation }) {
                     style={styles.backButton}
                     onPress={() => navigation.goBack()}
                 >
+
                     <Text style={[
                         styles.backText,
                         { color: palette.primary }
                     ]}>
                         ‹ Назад
                     </Text>
+
                 </TouchableOpacity>
 
                 {/* Иконка */}
@@ -78,11 +140,13 @@ export default function ForgotPasswordScreen({ navigation }) {
                     styles.iconContainer,
                     { backgroundColor: palette.soft }
                 ]}>
+
                     <KeyRound
                         size={28}
                         color={palette.primary}
                         strokeWidth={1.8}
                     />
+
                 </View>
 
                 {/* Заголовок */}
@@ -102,23 +166,38 @@ export default function ForgotPasswordScreen({ navigation }) {
                     указанное при регистрации.
                 </Text>
 
-                {/* Поля */}
+                {/* Поля ввода */}
 
                 <View style={styles.form}>
 
-                    <AuthInput
+                    <AppInput
                         label="Логин"
                         placeholder="Введите ваш логин"
                         value={login}
                         onChangeText={setLogin}
+                        autoCapitalize="none"
+                        autoCorrect={false}
                     />
 
-                    <AuthInput
+                    <AppInput
                         label="Кодовое слово"
                         placeholder="Введите кодовое слово"
                         value={secretWord}
                         onChangeText={setSecretWord}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        secure
                     />
+
+                    <Text style={[
+                        styles.hint,
+                        { color: palette.secondary }
+                    ]}>
+                        Демонстрационный режим: проверяется
+                        только наличие аккаунта. Кодовое
+                        слово пока не проверяется.
+                        Используйте тестовые данные.
+                    </Text>
 
                 </View>
 
@@ -126,31 +205,26 @@ export default function ForgotPasswordScreen({ navigation }) {
 
                 <View style={styles.bottomContainer}>
 
-                    <TouchableOpacity
-                        style={[
-                            styles.continueButton,
-                            { backgroundColor: palette.primary }
-                        ]}
+                    <AppButton
+                        title="Продолжить"
+                        variant="primary"
+                        size="md"
                         onPress={handleContinue}
-                        activeOpacity={0.8}
-                    >
-
-                        <Text style={[
-                            styles.buttonText,
-                            {
-                                color: theme === 'dark'
-                                    ? palette.background
-                                    : '#FFFFFF'
-                            }
-                        ]}>
-                            Продолжить
-                        </Text>
-
-                    </TouchableOpacity>
+                        disabled={!hasHydrated}
+                        style={styles.continueButton}
+                    />
 
                     <TouchableOpacity
                         style={styles.loginButton}
-                        onPress={() => navigation.navigate('Login')}
+                        onPress={() => {
+
+                            if (navigation.canGoBack()) {
+                                navigation.goBack();
+                            } else {
+                                navigation.navigate('Login');
+                            }
+
+                        }}
                     >
 
                         <Text style={[
@@ -167,11 +241,18 @@ export default function ForgotPasswordScreen({ navigation }) {
             </ScrollView>
 
         </KeyboardAvoidingView>
+
     );
+
 }
 
 const styles = StyleSheet.create({
+
     container: {
+        flex: 1
+    },
+
+    scrollView: {
         flex: 1
     },
 
@@ -219,6 +300,13 @@ const styles = StyleSheet.create({
         marginTop: 28
     },
 
+    hint: {
+        fontSize: 11,
+        lineHeight: 17,
+        fontFamily: 'Manrope_400Regular',
+        marginTop: 16
+    },
+
     bottomContainer: {
         marginTop: 'auto',
         paddingTop: 30,
@@ -228,14 +316,7 @@ const styles = StyleSheet.create({
     continueButton: {
         width: '100%',
         height: 48,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center'
-    },
-
-    buttonText: {
-        fontSize: 14,
-        fontFamily: 'Manrope_600SemiBold'
+        borderRadius: 16
     },
 
     loginButton: {
@@ -247,4 +328,5 @@ const styles = StyleSheet.create({
         fontSize: 12,
         fontFamily: 'Manrope_500Medium'
     }
+
 });

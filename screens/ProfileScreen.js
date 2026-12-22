@@ -1,5 +1,4 @@
-
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 import {
     View,
@@ -9,12 +8,15 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
-    Alert
+    Alert,
+    ActivityIndicator
 } from 'react-native';
 
-import AuthInput from '../components/AuthInput';
+import AppInput from '../components/ui/AppInput';
+import AppButton from '../components/ui/AppButton';
 
 import { useAppTheme } from '../store/ThemeContext';
+import { useUserStore } from '../store/useUserStore';
 
 const interestOptions = [
     'Мотивация',
@@ -25,19 +27,67 @@ const interestOptions = [
 
 export default function ProfileScreen({ navigation }) {
 
-    const { palette, theme } = useAppTheme();
+    const { palette } = useAppTheme();
 
-    const [name, setName] = useState('Александр');
-    const [login, setLogin] = useState('alexander');
+    const currentUser = useUserStore(state =>
+        state.users.find(
+            user => user.id === state.currentUserId
+        ) || null
+    );
 
-    const [interests, setInterests] = useState([
-        'Мотивация',
-        'Осознанность'
-    ]);
+    const hasHydrated = useUserStore(
+        state => state.hasHydrated
+    );
+
+    const updateProfile = useUserStore(
+        state => state.updateProfile
+    );
+
+    const logout = useUserStore(
+        state => state.logout
+    );
+
+    const [name, setName] = useState(
+        currentUser?.name || ''
+    );
+
+    const [login, setLogin] = useState(
+        currentUser?.login || ''
+    );
+
+    const [interests, setInterests] = useState(
+        currentUser?.interests || []
+    );
+
+    // Загрузка данных пользователя
+
+    useEffect(() => {
+
+        if (!hasHydrated) {
+            return;
+        }
+
+        if (!currentUser) {
+
+            if (navigation.isFocused()) {
+                navigation.replace('Login');
+            }
+
+            return;
+        }
+
+        setName(currentUser.name);
+        setLogin(currentUser.login);
+        setInterests(currentUser.interests || []);
+
+    }, [currentUser, hasHydrated, navigation]);
 
     // Переключение интересов
+
     function toggleInterest(item) {
+
         setInterests(previous => {
+
             if (previous.includes(item)) {
                 return previous.filter(
                     interest => interest !== item
@@ -45,16 +95,36 @@ export default function ProfileScreen({ navigation }) {
             }
 
             return [...previous, item];
+
         });
+
     }
 
     // Сохранение изменений
+
     function handleSave() {
 
         if (!name.trim() || !login.trim()) {
+
             Alert.alert(
                 'Ошибка',
                 'Имя и логин не могут быть пустыми.'
+            );
+
+            return;
+        }
+
+        const result = updateProfile({
+            name: name.trim(),
+            login: login.trim(),
+            interests
+        });
+
+        if (!result.success) {
+
+            Alert.alert(
+                'Ошибка',
+                result.message
             );
 
             return;
@@ -64,9 +134,11 @@ export default function ProfileScreen({ navigation }) {
             'Готово!',
             'Изменения профиля сохранены.'
         );
+
     }
 
     // Выход из аккаунта
+
     function handleLogout() {
 
         Alert.alert(
@@ -80,28 +152,57 @@ export default function ProfileScreen({ navigation }) {
                 {
                     text: 'Выйти',
                     style: 'destructive',
+
                     onPress: () => {
+
+                        logout();
+
                         navigation.reset({
                             index: 0,
                             routes: [
                                 { name: 'Login' }
                             ]
                         });
+
                     }
                 }
             ]
         );
+
     }
+
+    // Ожидание загрузки пользователя
+
+    if (!hasHydrated || !currentUser) {
+
+        return (
+
+            <View style={[
+                styles.loadingContainer,
+                {
+                    backgroundColor: palette.background
+                }
+            ]}>
+
+                <ActivityIndicator
+                    size="large"
+                    color={palette.primary}
+                />
+
+            </View>
+
+        );
+
+    }
+
+    // Первая буква имени для аватара
 
     const avatarLetter = name.trim()
         ? name.trim().charAt(0).toUpperCase()
         : 'A';
 
-    const buttonTextColor = theme === 'dark'
-        ? palette.background
-        : '#FFFFFF';
-
     return (
+
         <KeyboardAvoidingView
             style={[
                 styles.container,
@@ -115,6 +216,7 @@ export default function ProfileScreen({ navigation }) {
         >
 
             <ScrollView
+                style={styles.scrollView}
                 contentContainerStyle={styles.content}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
@@ -192,18 +294,22 @@ export default function ProfileScreen({ navigation }) {
 
                     <View style={styles.inputGroup}>
 
-                        <AuthInput
+                        <AppInput
                             label="Имя"
                             placeholder="Введите имя"
                             value={name}
                             onChangeText={setName}
+                            autoCapitalize="none"
+                            autoCorrect={false}
                         />
 
-                        <AuthInput
+                        <AppInput
                             label="Логин"
                             placeholder="Введите логин"
                             value={login}
                             onChangeText={setLogin}
+                            autoCapitalize="none"
+                            autoCorrect={false}
                         />
 
                     </View>
@@ -229,6 +335,7 @@ export default function ProfileScreen({ navigation }) {
                                 interests.includes(item);
 
                             return (
+
                                 <TouchableOpacity
                                     key={item}
                                     style={[
@@ -243,8 +350,14 @@ export default function ProfileScreen({ navigation }) {
                                                 : palette.border
                                         }
                                     ]}
-                                    onPress={() => toggleInterest(item)}
+                                    onPress={() =>
+                                        toggleInterest(item)
+                                    }
                                     activeOpacity={0.75}
+                                    accessibilityRole="button"
+                                    accessibilityState={{
+                                        selected
+                                    }}
                                 >
 
                                     <Text style={[
@@ -259,7 +372,9 @@ export default function ProfileScreen({ navigation }) {
                                     </Text>
 
                                 </TouchableOpacity>
+
                             );
+
                         })}
 
                     </View>
@@ -270,23 +385,13 @@ export default function ProfileScreen({ navigation }) {
 
                 <View style={styles.bottomContainer}>
 
-                    <TouchableOpacity
-                        style={[
-                            styles.saveButton,
-                            { backgroundColor: palette.primary }
-                        ]}
+                    <AppButton
+                        title="Сохранить изменения"
+                        variant="primary"
+                        size="md"
                         onPress={handleSave}
-                        activeOpacity={0.8}
-                    >
-
-                        <Text style={[
-                            styles.saveButtonText,
-                            { color: buttonTextColor }
-                        ]}>
-                            Сохранить изменения
-                        </Text>
-
-                    </TouchableOpacity>
+                        style={styles.saveButton}
+                    />
 
                     <TouchableOpacity
                         style={[
@@ -308,12 +413,24 @@ export default function ProfileScreen({ navigation }) {
             </ScrollView>
 
         </KeyboardAvoidingView>
+
     );
+
 }
 
 const styles = StyleSheet.create({
 
     container: {
+        flex: 1
+    },
+
+    loadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center'
+    },
+
+    scrollView: {
         flex: 1
     },
 
@@ -417,14 +534,7 @@ const styles = StyleSheet.create({
     saveButton: {
         width: '100%',
         height: 48,
-        borderRadius: 16,
-        justifyContent: 'center',
-        alignItems: 'center'
-    },
-
-    saveButtonText: {
-        fontSize: 14,
-        fontFamily: 'Manrope_600SemiBold'
+        borderRadius: 16
     },
 
     logoutButton: {

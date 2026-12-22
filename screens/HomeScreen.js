@@ -1,4 +1,8 @@
-import React, { useState } from 'react';
+import React, {
+    useState,
+    useEffect,
+    useMemo
+} from 'react';
 
 import {
     View,
@@ -6,7 +10,8 @@ import {
     TouchableOpacity,
     StyleSheet,
     ScrollView,
-    Share
+    Share,
+    ActivityIndicator
 } from 'react-native';
 
 import {
@@ -21,97 +26,7 @@ import AppCard from '../components/ui/AppCard';
 import AppButton from '../components/ui/AppButton';
 
 import { useAppTheme } from '../store/ThemeContext';
-import { useFavorites } from '../store/FavoritesContext';
-
-// Демонстрационные цитаты
-
-const quotes = [
-    {
-        id: 'q1',
-        category: 'Мотивация',
-        text: 'Не обязательно быть идеальным, чтобы двигаться вперёд.'
-    },
-    {
-        id: 'q2',
-        category: 'Саморазвитие',
-        text: 'Каждый новый день — возможность стать лучше.'
-    },
-    {
-        id: 'q3',
-        category: 'Уверенность',
-        text: 'Поверь в себя, даже если остальные сомневаются.'
-    },
-    {
-        id: 'q4',
-        category: 'Спокойствие',
-        text: 'Иногда лучший путь — остановиться и просто выдохнуть.'
-    },
-    {
-        id: 'q5',
-        category: 'Любовь к себе',
-        text: 'Ты заслуживаешь той же заботы, которую даришь другим.'
-    },
-    {
-        id: 'q6',
-        category: 'Успех',
-        text: 'Большие достижения начинаются с маленьких шагов.'
-    },
-    {
-        id: 'q7',
-        category: 'Счастье',
-        text: 'Счастье часто скрывается в самых простых моментах.'
-    },
-    {
-        id: 'q8',
-        category: 'Отношения',
-        text: 'Искренность делает отношения по-настоящему ценными.'
-    }
-];
-
-// Демонстрационные аффирмации
-
-const affirmations = [
-    {
-        id: 'a1',
-        category: 'Мотивация',
-        text: 'Я способен преодолевать любые трудности.'
-    },
-    {
-        id: 'a2',
-        category: 'Саморазвитие',
-        text: 'Я каждый день становлюсь лучшей версией себя.'
-    },
-    {
-        id: 'a3',
-        category: 'Уверенность',
-        text: 'Я верю в свои силы и решения.'
-    },
-    {
-        id: 'a4',
-        category: 'Спокойствие',
-        text: 'Я принимаю себя и нахожу внутренний баланс.'
-    },
-    {
-        id: 'a5',
-        category: 'Любовь к себе',
-        text: 'Я достоин любви, уважения и заботы.'
-    },
-    {
-        id: 'a6',
-        category: 'Успех',
-        text: 'Я уверенно иду к своим целям.'
-    },
-    {
-        id: 'a7',
-        category: 'Счастье',
-        text: 'Я замечаю хорошее в каждом дне.'
-    },
-    {
-        id: 'a8',
-        category: 'Отношения',
-        text: 'Я открыт искренним и тёплым отношениям.'
-    }
-];
+import { useContentStore } from '../store/useContentStore';
 
 // Получение текущей даты
 
@@ -137,66 +52,252 @@ function getCurrentDate() {
     const date = new Date();
 
     return `${days[date.getDay()]}, ${date.getDate()} ${months[date.getMonth()]}`;
+
+}
+
+// Получение случайного материала
+
+function getRandomItem(items, excludedId = null) {
+
+    if (items.length === 0) {
+
+        return null;
+
+    }
+
+    const availableItems = items.filter(
+        item => item.id !== excludedId
+    );
+
+    const source = availableItems.length
+        ? availableItems
+        : items;
+
+    const randomIndex = Math.floor(
+        Math.random() * source.length
+    );
+
+    return source[randomIndex];
+
 }
 
 export default function HomeScreen({ navigation, route }) {
 
     const { palette, theme } = useAppTheme();
 
-    const {
-        toggleFavorite: toggleFavoriteItem,
-        isFavorite: checkFavorite
-    } = useFavorites();
+    // Получаем данные из Zustand
 
-    const [contentType, setContentType] = useState('quotes');
-    const [currentIndex, setCurrentIndex] = useState(0);
+    const items = useContentStore(
+        state => state.items
+    );
+
+    const favorites = useContentStore(
+        state => state.favorites
+    );
+
+    const hasHydrated = useContentStore(
+        state => state.hasHydrated
+    );
+
+    const loadContent = useContentStore(
+        state => state.loadContent
+    );
+
+    const toggleStoreFavorite = useContentStore(
+        state => state.toggleFavorite
+    );
+
+    // Локальное состояние экрана
+
+    const [contentType, setContentType] =
+        useState('quotes');
+
+    const [currentId, setCurrentId] =
+        useState(null);
+
+    const [contentLoaded, setContentLoaded] =
+        useState(false);
+
+    const [loadError, setLoadError] =
+        useState(false);
 
     // Выбранная категория
 
     const selectedCategory = route?.params?.category;
 
-    const source = contentType === 'quotes'
-        ? quotes
-        : affirmations;
+    // Загрузка материалов после восстановления хранилища
 
-    const filteredItems = selectedCategory
-        ? source.filter(
-            item => item.category === selectedCategory
-        )
-        : source;
+    useEffect(() => {
 
-    const currentItems = filteredItems.length
-        ? filteredItems
-        : source;
+        if (!hasHydrated) return;
 
-    const currentItem =
-        currentItems[currentIndex % currentItems.length];
+        let active = true;
 
-    const isFavorite = checkFavorite(
-        currentItem.id,
-        contentType
-    );
+        async function initializeContent() {
+
+            try {
+
+                await loadContent();
+
+                if (active) {
+
+                    setContentLoaded(true);
+
+                }
+
+            } catch (error) {
+
+                console.log(
+                    'Ошибка загрузки материалов:',
+                    error
+                );
+
+                if (active) {
+
+                    setLoadError(true);
+
+                }
+
+            }
+
+        }
+
+        initializeContent();
+
+        return () => {
+
+            active = false;
+
+        };
+
+    }, [hasHydrated, loadContent]);
+
+    // Фильтрация материалов
+
+    const currentItems = useMemo(() => {
+
+        return items.filter(item => {
+
+            // Исключаем материалы для CRUD-тестирования
+
+            if (item.metadata?.test) {
+
+                return false;
+
+            }
+
+            // Проверяем тип материала
+
+            if (item.type !== contentType) {
+
+                return false;
+
+            }
+
+            // Если категория не выбрана
+
+            if (!selectedCategory) {
+
+                return true;
+
+            }
+
+            // Фильтрация по ID или названию категории
+
+            return (
+                item.category.id === selectedCategory ||
+                item.category.name === selectedCategory
+            );
+
+        });
+
+    }, [items, contentType, selectedCategory]);
+
+    // Выбираем случайный материал при изменении выборки
+
+    useEffect(() => {
+
+        if (!hasHydrated) return;
+
+        setCurrentId(previousId => {
+
+            const exists = currentItems.some(
+                item => item.id === previousId
+            );
+
+            if (exists) {
+
+                return previousId;
+
+            }
+
+            const randomItem =
+                getRandomItem(currentItems);
+
+            return randomItem?.id ?? null;
+
+        });
+
+    }, [currentItems, hasHydrated]);
+
+    // Текущий материал
+
+    const currentItem = currentItems.find(
+        item => item.id === currentId
+    ) || currentItems[0];
+
+    // Состояние избранного
+
+    const isFavorite = currentItem
+        ? favorites.includes(currentItem.id)
+        : false;
 
     const buttonTextColor = theme === 'dark'
         ? palette.background
         : '#FFFFFF';
+
+    const isLoading =
+        !hasHydrated || !contentLoaded;
+
+    // Название выбранной категории
+
+    const categoryName = items.find(item =>
+        item.category.id === selectedCategory ||
+        item.category.name === selectedCategory
+    )?.category.name || selectedCategory;
 
     // Переключение типа материала
 
     function changeContent(type) {
 
         setContentType(type);
-        setCurrentIndex(0);
 
     }
 
-    // Следующий материал
+    // Следующий случайный материал
 
     function nextContent() {
 
-        setCurrentIndex(
-            previous => (previous + 1) % currentItems.length
+        const randomItem = getRandomItem(
+            currentItems,
+            currentItem?.id
         );
+
+        if (randomItem) {
+
+            setCurrentId(randomItem.id);
+
+        }
+
+    }
+
+    // Сброс выбранной категории
+
+    function clearCategory() {
+
+        navigation.setParams({
+            category: null
+        });
 
     }
 
@@ -204,7 +305,9 @@ export default function HomeScreen({ navigation, route }) {
 
     function toggleFavorite() {
 
-        toggleFavoriteItem(currentItem, contentType);
+        if (!currentItem || !hasHydrated) return;
+
+        toggleStoreFavorite(currentItem.id);
 
     }
 
@@ -212,15 +315,23 @@ export default function HomeScreen({ navigation, route }) {
 
     async function shareContent() {
 
+        if (!currentItem) return;
+
         try {
 
             await Share.share({
-                message: `${currentItem.text}\n\nMindFlow — Вдохновение в каждом дне`
+
+                message:
+                    `${currentItem.text}\n\nMindFlow — Вдохновение в каждом дне`
+
             });
 
         } catch (error) {
 
-            console.log('Ошибка при отправке:', error);
+            console.log(
+                'Ошибка при отправке:',
+                error
+            );
 
         }
 
@@ -341,6 +452,36 @@ export default function HomeScreen({ navigation, route }) {
 
             </View>
 
+            {/* Активная категория */}
+
+            {selectedCategory && (
+
+                <View style={styles.categoryFilter}>
+
+                    <Text style={[
+                        styles.filterLabel,
+                        { color: palette.secondary }
+                    ]}>
+                        {categoryName}
+                    </Text>
+
+                    <TouchableOpacity
+                        onPress={clearCategory}
+                    >
+
+                        <Text style={[
+                            styles.clearFilter,
+                            { color: palette.primary }
+                        ]}>
+                            Сбросить
+                        </Text>
+
+                    </TouchableOpacity>
+
+                </View>
+
+            )}
+
             {/* Карточка материала */}
 
             <AppCard
@@ -351,97 +492,149 @@ export default function HomeScreen({ navigation, route }) {
                 contentStyle={styles.quoteCardContent}
             >
 
-                {/* Верхняя часть */}
+                {loadError ? (
 
-                <View style={styles.cardHeader}>
-
-                    <View style={[
-                        styles.categoryBadge,
-                        { backgroundColor: palette.soft }
-                    ]}>
+                    <View style={styles.stateContainer}>
 
                         <Text style={[
-                            styles.categoryText,
-                            { color: palette.primary }
+                            styles.stateText,
+                            { color: palette.text }
                         ]}>
-                            {currentItem.category}
+                            Не удалось загрузить материалы.
                         </Text>
 
                     </View>
 
-                    <Text style={[
-                        styles.dayLabel,
-                        { color: palette.secondary }
-                    ]}>
-                        {contentType === 'quotes'
-                            ? 'Цитата дня'
-                            : 'Аффирмация дня'}
-                    </Text>
+                ) : isLoading ? (
 
-                </View>
+                    <View style={styles.stateContainer}>
 
-                {/* Текст */}
-
-                <View style={styles.quoteContent}>
-
-                    <Text style={[
-                        styles.quoteMark,
-                        { color: palette.primary }
-                    ]}>
-                        “
-                    </Text>
-
-                    <Text style={[
-                        styles.quoteText,
-                        { color: palette.text }
-                    ]}>
-                        {currentItem.text}
-                    </Text>
-
-                </View>
-
-                {/* Кнопки */}
-
-                <View style={styles.cardActions}>
-
-                    {/* Избранное */}
-
-                    <TouchableOpacity
-                        style={styles.actionButton}
-                        onPress={toggleFavorite}
-                        activeOpacity={0.7}
-                    >
-
-                        <Heart
-                            size={37}
+                        <ActivityIndicator
+                            size="large"
                             color={palette.primary}
-                            strokeWidth={1.6}
-                            fill={
-                                isFavorite
-                                    ? palette.primary
-                                    : 'transparent'
-                            }
                         />
 
-                    </TouchableOpacity>
+                        <Text style={[
+                            styles.stateText,
+                            { color: palette.secondary }
+                        ]}>
+                            Загрузка материалов...
+                        </Text>
 
-                    {/* Поделиться */}
+                    </View>
 
-                    <TouchableOpacity
-                        style={styles.actionButton}
-                        onPress={shareContent}
-                        activeOpacity={0.7}
-                    >
+                ) : currentItem ? (
 
-                        <Share2
-                            size={37}
-                            color={palette.primary}
-                            strokeWidth={1.5}
-                        />
+                    <>
 
-                    </TouchableOpacity>
+                        {/* Верхняя часть */}
 
-                </View>
+                        <View style={styles.cardHeader}>
+
+                            <View style={[
+                                styles.categoryBadge,
+                                { backgroundColor: palette.soft }
+                            ]}>
+
+                                <Text style={[
+                                    styles.categoryText,
+                                    { color: palette.primary }
+                                ]}>
+                                    {currentItem.category.name}
+                                </Text>
+
+                            </View>
+
+                            <Text style={[
+                                styles.dayLabel,
+                                { color: palette.secondary }
+                            ]}>
+                                {contentType === 'quotes'
+                                    ? 'Цитата дня'
+                                    : 'Аффирмация дня'}
+                            </Text>
+
+                        </View>
+
+                        {/* Текст */}
+
+                        <View style={styles.quoteContent}>
+
+                            <Text style={[
+                                styles.quoteMark,
+                                { color: palette.primary }
+                            ]}>
+                                “
+                            </Text>
+
+                            <Text style={[
+                                styles.quoteText,
+                                { color: palette.text }
+                            ]}>
+                                {currentItem.text}
+                            </Text>
+
+                        </View>
+
+                        {/* Кнопки */}
+
+                        <View style={styles.cardActions}>
+
+                            {/* Избранное */}
+
+                            <TouchableOpacity
+                                style={styles.actionButton}
+                                onPress={toggleFavorite}
+                                activeOpacity={0.7}
+                            >
+
+                                <Heart
+                                    size={37}
+                                    color={palette.primary}
+                                    strokeWidth={1.6}
+                                    fill={
+                                        isFavorite
+                                            ? palette.primary
+                                            : 'transparent'
+                                    }
+                                />
+
+                            </TouchableOpacity>
+
+                            {/* Поделиться */}
+
+                            <TouchableOpacity
+                                style={styles.actionButton}
+                                onPress={shareContent}
+                                activeOpacity={0.7}
+                            >
+
+                                <Share2
+                                    size={37}
+                                    color={palette.primary}
+                                    strokeWidth={1.5}
+                                />
+
+                            </TouchableOpacity>
+
+                        </View>
+
+                    </>
+
+                ) : (
+
+                    <View style={styles.stateContainer}>
+
+                        <Text style={[
+                            styles.stateText,
+                            { color: palette.secondary }
+                        ]}>
+                            Материалы не найдены.
+                        </Text>
+
+                    </View>
+
+                )}
 
             </AppCard>
 
@@ -457,6 +650,11 @@ export default function HomeScreen({ navigation, route }) {
                 size="md"
                 leftIcon={<RefreshCw />}
                 onPress={nextContent}
+                disabled={
+                    isLoading ||
+                    loadError ||
+                    currentItems.length < 2
+                }
                 style={styles.nextButton}
             />
 
@@ -534,6 +732,23 @@ const styles = StyleSheet.create({
         fontFamily: 'Manrope_500Medium'
     },
 
+    categoryFilter: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: 14
+    },
+
+    filterLabel: {
+        fontSize: 12,
+        fontFamily: 'Manrope_500Medium'
+    },
+
+    clearFilter: {
+        fontSize: 12,
+        fontFamily: 'Manrope_600SemiBold'
+    },
+
     quoteCard: {
         marginTop: 20
     },
@@ -599,6 +814,20 @@ const styles = StyleSheet.create({
         height: 42,
         justifyContent: 'center',
         alignItems: 'center'
+    },
+
+    stateContainer: {
+        flex: 1,
+        minHeight: 280,
+        justifyContent: 'center',
+        alignItems: 'center',
+        gap: 14
+    },
+
+    stateText: {
+        fontSize: 14,
+        fontFamily: 'Manrope_500Medium',
+        textAlign: 'center'
     },
 
     nextButton: {

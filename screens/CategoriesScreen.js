@@ -5,8 +5,7 @@ import {
     Text,
     TouchableOpacity,
     StyleSheet,
-    ScrollView,
-    Alert
+    ScrollView
 } from 'react-native';
 
 import {
@@ -81,12 +80,13 @@ export default function CategoriesScreen({ navigation }) {
 
     const { palette } = useAppTheme();
 
+    // Переход на главную с выбранной категорией
+
     function handleCategoryPress(category) {
 
-        Alert.alert(
-            category.title,
-            'Экран материалов этой категории подключим следующим этапом.'
-        );
+        navigation.navigate('Home', {
+            category: category.id
+        });
 
     }
 
