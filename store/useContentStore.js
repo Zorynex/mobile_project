@@ -10,7 +10,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import initialContent from '../data/content.json';
 import { useUserStore } from './useUserStore';
 
-// Имитация задержки загрузки
+// Адрес API
+
+const API_URL =
+    'https://mindflow-api-ayv3.onrender.com/api/content';
+
+// Имитация задержки локальных CRUD-операций
 
 const delay = (ms) =>
     new Promise(resolve => setTimeout(resolve, ms));
@@ -47,6 +52,67 @@ function getActiveFavorites(favoritesByUser) {
 
 }
 
+// Применение локальных CRUD-изменений
+
+function applyLocalChanges(items, localChanges) {
+
+    const materials = new Map(
+        items.map(item => [item.id, item])
+    );
+
+    Object.entries(localChanges).forEach(
+        ([id, item]) => {
+
+            if (item === null) {
+                materials.delete(id);
+            } else {
+                materials.set(id, item);
+            }
+
+        }
+    );
+
+    return Array.from(materials.values());
+
+}
+
+// Перенос ранее сохранённых локальных изменений
+
+function migrateLocalChanges(savedItems) {
+
+    if (!Array.isArray(savedItems)) {
+        return {};
+    }
+
+    const changes = {};
+
+    savedItems.forEach(item => {
+
+        const original = initialContent.find(
+            originalItem => originalItem.id === item.id
+        );
+
+        if (
+            !original ||
+            JSON.stringify(original) !== JSON.stringify(item)
+        ) {
+            changes[item.id] = item;
+        }
+
+    });
+
+    initialContent.forEach(item => {
+
+        if (!savedItems.some(saved => saved.id === item.id)) {
+            changes[item.id] = null;
+        }
+
+    });
+
+    return changes;
+
+}
+
 export const useContentStore = create(
 
     persist(
@@ -58,10 +124,14 @@ export const useContentStore = create(
             items: initialContent,
 
             favorites: EMPTY_FAVORITES,
-
             favoritesByUser: {},
 
+            localChanges: {},
+
             loading: false,
+            networkError: null,
+            dataSource: 'local',
+
             hasHydrated: false,
 
             // Завершение восстановления данных
@@ -95,19 +165,106 @@ export const useContentStore = create(
 
             },
 
-            // READ — загрузка материалов
+            // READ — загрузка материалов через API
 
             loadContent: async () => {
 
-                set({ loading: true });
+                if (!get().hasHydrated || get().loading) {
+                    return get().items;
+                }
+
+                set({
+                    loading: true,
+                    networkError: null
+                });
+
+                const controller = new AbortController();
+
+                const timeout = setTimeout(() => {
+                    controller.abort();
+                }, 90000);
 
                 try {
 
-                    await delay(500);
+                    const response = await fetch(API_URL, {
+                        method: 'GET',
+
+                        headers: {
+                            Accept: 'application/json'
+                        },
+
+                        signal: controller.signal
+                    });
+
+                    if (!response.ok) {
+
+                        throw new Error(
+                            `Ошибка HTTP: ${response.status}`
+                        );
+
+                    }
+
+                    const data = await response.json();
+
+                    // Проверка полученных данных
+
+                    const isValid = Array.isArray(data) &&
+                        data.every(item =>
+                            item &&
+                            typeof item.id === 'string' &&
+                            typeof item.text === 'string' &&
+                            typeof item.type === 'string' &&
+                            typeof item.category?.id === 'string'
+                        );
+
+                    if (!isValid) {
+
+                        throw new Error(
+                            'Некорректный формат данных API'
+                        );
+
+                    }
+
+                    // Сохранение полученных материалов
+
+                    set(state => ({
+
+                        items: applyLocalChanges(
+                            data,
+                            state.localChanges
+                        ),
+
+                        dataSource: 'api',
+
+                        networkError: null
+
+                    }));
+
+                    console.log(
+                        `API: загружено материалов — ${data.length}`
+                    );
+
+                    return get().items;
+
+                } catch (error) {
+
+                    // При ошибке используем локальный кеш
+
+                    set({
+                        networkError: error.message,
+                        dataSource: 'cache'
+                    });
+
+                    console.log(
+                        'API недоступно. Используются локальные данные.',
+                        error.message
+                    );
 
                     return get().items;
 
                 } finally {
+
+                    clearTimeout(timeout);
 
                     set({ loading: false });
 
@@ -134,7 +291,12 @@ export const useContentStore = create(
                     items: [
                         ...state.items,
                         newItem
-                    ]
+                    ],
+
+                    localChanges: {
+                        ...state.localChanges,
+                        [newItem.id]: newItem
+                    }
 
                 }));
 
@@ -148,40 +310,56 @@ export const useContentStore = create(
 
                 await delay(300);
 
-                set(state => ({
+                set(state => {
 
-                    items: state.items.map(item =>
+                    const item = state.items.find(
+                        item => item.id === id
+                    );
 
-                        item.id === id
+                    if (!item) {
+                        return state;
+                    }
 
-                            ? {
+                    const updatedItem = {
 
-                                ...item,
-                                ...changes,
+                        ...item,
+                        ...changes,
 
-                                id: item.id,
+                        id: item.id,
 
-                                author: {
-                                    ...item.author,
-                                    ...changes.author
-                                },
+                        author: {
+                            ...item.author,
+                            ...changes.author
+                        },
 
-                                category: {
-                                    ...item.category,
-                                    ...changes.category
-                                },
+                        category: {
+                            ...item.category,
+                            ...changes.category
+                        },
 
-                                metadata: {
-                                    ...item.metadata,
-                                    ...changes.metadata
-                                }
+                        metadata: {
+                            ...item.metadata,
+                            ...changes.metadata
+                        }
 
-                            }
+                    };
 
-                            : item
-                    )
+                    return {
 
-                }));
+                        items: state.items.map(item =>
+                            item.id === id
+                                ? updatedItem
+                                : item
+                        ),
+
+                        localChanges: {
+                            ...state.localChanges,
+                            [id]: updatedItem
+                        }
+
+                    };
+
+                });
 
             },
 
@@ -194,8 +372,6 @@ export const useContentStore = create(
                 set(state => {
 
                     const updatedFavorites = {};
-
-                    // Удаляем материал из всех списков
 
                     Object.entries(
                         state.favoritesByUser
@@ -213,6 +389,11 @@ export const useContentStore = create(
                         items: state.items.filter(
                             item => item.id !== id
                         ),
+
+                        localChanges: {
+                            ...state.localChanges,
+                            [id]: null
+                        },
 
                         favoritesByUser: updatedFavorites,
 
@@ -267,7 +448,6 @@ export const useContentStore = create(
 
                         favoritesByUser: {
                             ...state.favoritesByUser,
-
                             [key]: updatedFavorites
                         }
 
@@ -329,13 +509,15 @@ export const useContentStore = create(
                 () => AsyncStorage
             ),
 
-            // Сохраняем только необходимые данные
+            // Сохранение данных
 
             partialize: (state) => ({
 
                 items: state.items,
 
-                favoritesByUser: state.favoritesByUser
+                favoritesByUser: state.favoritesByUser,
+
+                localChanges: state.localChanges
 
             }),
 
@@ -355,6 +537,9 @@ export const useContentStore = create(
                     ...currentState,
 
                     items: saved.items || currentState.items,
+
+                    localChanges: saved.localChanges ??
+                        migrateLocalChanges(saved.items),
 
                     favoritesByUser,
 
