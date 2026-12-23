@@ -54,7 +54,7 @@ app.get('/api/content/:id', (req, res) => {
 
 if (require.main === module) {
 
-    app.listen(PORT, '127.0.0.1', () => {
+    app.listen(PORT, '0.0.0.0', () => {
 
         console.log(
             `MindFlow API запущен: http://localhost:${PORT}`
