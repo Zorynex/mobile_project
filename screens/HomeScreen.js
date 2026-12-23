@@ -60,9 +60,7 @@ function getCurrentDate() {
 function getRandomItem(items, excludedId = null) {
 
     if (items.length === 0) {
-
         return null;
-
     }
 
     const availableItems = items.filter(
@@ -99,6 +97,14 @@ export default function HomeScreen({ navigation, route }) {
         state => state.hasHydrated
     );
 
+    const loading = useContentStore(
+        state => state.loading
+    );
+
+    const networkError = useContentStore(
+        state => state.networkError
+    );
+
     const loadContent = useContentStore(
         state => state.loadContent
     );
@@ -125,7 +131,7 @@ export default function HomeScreen({ navigation, route }) {
 
     const selectedCategory = route?.params?.category;
 
-    // Загрузка материалов после восстановления хранилища
+    // Фоновое обновление материалов
 
     useEffect(() => {
 
@@ -139,12 +145,6 @@ export default function HomeScreen({ navigation, route }) {
 
                 await loadContent();
 
-                if (active) {
-
-                    setContentLoaded(true);
-
-                }
-
             } catch (error) {
 
                 console.log(
@@ -153,9 +153,13 @@ export default function HomeScreen({ navigation, route }) {
                 );
 
                 if (active) {
-
                     setLoadError(true);
+                }
 
+            } finally {
+
+                if (active) {
+                    setContentLoaded(true);
                 }
 
             }
@@ -165,9 +169,7 @@ export default function HomeScreen({ navigation, route }) {
         initializeContent();
 
         return () => {
-
             active = false;
-
         };
 
     }, [hasHydrated, loadContent]);
@@ -181,25 +183,19 @@ export default function HomeScreen({ navigation, route }) {
             // Исключаем материалы для CRUD-тестирования
 
             if (item.metadata?.test) {
-
                 return false;
-
             }
 
             // Проверяем тип материала
 
             if (item.type !== contentType) {
-
                 return false;
-
             }
 
             // Если категория не выбрана
 
             if (!selectedCategory) {
-
                 return true;
-
             }
 
             // Фильтрация по ID или названию категории
@@ -213,7 +209,7 @@ export default function HomeScreen({ navigation, route }) {
 
     }, [items, contentType, selectedCategory]);
 
-    // Выбираем случайный материал при изменении выборки
+    // Выбор материала при изменении выборки
 
     useEffect(() => {
 
@@ -225,10 +221,10 @@ export default function HomeScreen({ navigation, route }) {
                 item => item.id === previousId
             );
 
+            // Сохраняем текущий материал при обновлении API
+
             if (exists) {
-
                 return previousId;
-
             }
 
             const randomItem =
@@ -256,8 +252,21 @@ export default function HomeScreen({ navigation, route }) {
         ? palette.background
         : '#FFFFFF';
 
+    // Показываем загрузку только при отсутствии кеша
+
     const isLoading =
-        !hasHydrated || !contentLoaded;
+        !hasHydrated ||
+        (
+            items.length === 0 &&
+            (!contentLoaded || loading)
+        );
+
+    // Показываем ошибку только при отсутствии данных
+
+    const showLoadError =
+        !isLoading &&
+        items.length === 0 &&
+        (loadError || Boolean(networkError));
 
     // Название выбранной категории
 
@@ -284,9 +293,7 @@ export default function HomeScreen({ navigation, route }) {
         );
 
         if (randomItem) {
-
             setCurrentId(randomItem.id);
-
         }
 
     }
@@ -356,7 +363,9 @@ export default function HomeScreen({ navigation, route }) {
 
                 <TouchableOpacity
                     style={styles.profileButton}
-                    onPress={() => navigation.navigate('Profile')}
+                    onPress={() =>
+                        navigation.navigate('Profile')
+                    }
                     activeOpacity={0.7}
                 >
 
@@ -434,7 +443,9 @@ export default function HomeScreen({ navigation, route }) {
                             backgroundColor: palette.primary
                         }
                     ]}
-                    onPress={() => changeContent('affirmations')}
+                    onPress={() =>
+                        changeContent('affirmations')
+                    }
                 >
 
                     <Text style={[
@@ -492,7 +503,7 @@ export default function HomeScreen({ navigation, route }) {
                 contentStyle={styles.quoteCardContent}
             >
 
-                {loadError ? (
+                {showLoadError ? (
 
                     <View style={styles.stateContainer}>
 
@@ -652,7 +663,7 @@ export default function HomeScreen({ navigation, route }) {
                 onPress={nextContent}
                 disabled={
                     isLoading ||
-                    loadError ||
+                    showLoadError ||
                     currentItems.length < 2
                 }
                 style={styles.nextButton}
