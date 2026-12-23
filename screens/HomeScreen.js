@@ -209,38 +209,39 @@ export default function HomeScreen({ navigation, route }) {
 
     }, [items, contentType, selectedCategory]);
 
-    // Выбор материала при изменении выборки
+    // Получение текущего материала
+
+    const currentItem = useMemo(() => {
+
+        const existingItem = currentItems.find(
+            item => item.id === currentId
+        );
+
+        // Сохраняем текущий материал при обновлении API
+
+        if (existingItem) {
+            return existingItem;
+        }
+
+        // Сразу выбираем случайный материал
+
+        return getRandomItem(currentItems);
+
+    }, [currentItems, currentId]);
+
+    // Сохранение выбранного материала
 
     useEffect(() => {
 
         if (!hasHydrated) return;
 
-        setCurrentId(previousId => {
+        const selectedId = currentItem?.id ?? null;
 
-            const exists = currentItems.some(
-                item => item.id === previousId
-            );
+        if (currentId !== selectedId) {
+            setCurrentId(selectedId);
+        }
 
-            // Сохраняем текущий материал при обновлении API
-
-            if (exists) {
-                return previousId;
-            }
-
-            const randomItem =
-                getRandomItem(currentItems);
-
-            return randomItem?.id ?? null;
-
-        });
-
-    }, [currentItems, hasHydrated]);
-
-    // Текущий материал
-
-    const currentItem = currentItems.find(
-        item => item.id === currentId
-    ) || currentItems[0];
+    }, [currentItem, currentId, hasHydrated]);
 
     // Состояние избранного
 
