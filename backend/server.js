@@ -1,5 +1,6 @@
 const express = require('express');
 
+const pool = require('./db');
 const content = require('./data/content.json');
 
 const app = express();
@@ -19,6 +20,42 @@ app.get('/', (req, res) => {
         version: '1.0.0',
         status: 'online'
     });
+
+});
+
+// Проверка подключения к PostgreSQL
+
+app.get('/api/db-test', async (req, res) => {
+
+    try {
+
+        if (!process.env.DATABASE_URL) {
+            return res.status(503).json({
+                status: 'error',
+                message: 'База данных не настроена'
+            });
+        }
+
+        await pool.query('SELECT 1');
+
+        res.json({
+            status: 'success',
+            message: 'PostgreSQL успешно подключена'
+        });
+
+    } catch (error) {
+
+        console.error(
+            'Ошибка подключения к БД:',
+            error.code
+        );
+
+        res.status(503).json({
+            status: 'error',
+            message: 'Ошибка подключения к PostgreSQL'
+        });
+
+    }
 
 });
 
