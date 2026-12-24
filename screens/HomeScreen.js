@@ -18,7 +18,8 @@ import {
     Heart,
     Share2,
     RefreshCw,
-    CircleUserRound
+    CircleUserRound,
+    CloudOff
 } from 'lucide-react-native';
 
 import BrandLogo from '../components/BrandLogo';
@@ -43,10 +44,9 @@ function getCurrentDate() {
     ];
 
     const months = [
-        'января', 'февраля', 'марта',
-        'апреля', 'мая', 'июня',
-        'июля', 'августа', 'сентября',
-        'октября', 'ноября', 'декабря'
+        'января', 'февраля', 'марта', 'апреля',
+        'мая', 'июня', 'июля', 'августа',
+        'сентября', 'октября', 'ноября', 'декабря'
     ];
 
     const date = new Date();
@@ -83,7 +83,7 @@ export default function HomeScreen({ navigation, route }) {
 
     const { palette, theme } = useAppTheme();
 
-    // Получаем данные из Zustand
+    // Данные из Zustand
 
     const items = useContentStore(
         state => state.items
@@ -95,6 +95,10 @@ export default function HomeScreen({ navigation, route }) {
 
     const hasHydrated = useContentStore(
         state => state.hasHydrated
+    );
+
+    const hasCachedContent = useContentStore(
+        state => state.hasCachedContent
     );
 
     const loading = useContentStore(
@@ -174,31 +178,53 @@ export default function HomeScreen({ navigation, route }) {
 
     }, [hasHydrated, loadContent]);
 
+    // Повторная попытка загрузки
+
+    async function retryContent() {
+
+        if (loading) return;
+
+        setLoadError(false);
+        setContentLoaded(false);
+
+        try {
+
+            await loadContent();
+
+        } catch (error) {
+
+            setLoadError(true);
+
+            console.log(
+                'Ошибка повторной загрузки:',
+                error
+            );
+
+        } finally {
+
+            setContentLoaded(true);
+
+        }
+
+    }
+
     // Фильтрация материалов
 
     const currentItems = useMemo(() => {
 
         return items.filter(item => {
 
-            // Исключаем материалы для CRUD-тестирования
-
             if (item.metadata?.test) {
                 return false;
             }
-
-            // Проверяем тип материала
 
             if (item.type !== contentType) {
                 return false;
             }
 
-            // Если категория не выбрана
-
             if (!selectedCategory) {
                 return true;
             }
-
-            // Фильтрация по ID или названию категории
 
             return (
                 item.category.id === selectedCategory ||
@@ -217,13 +243,9 @@ export default function HomeScreen({ navigation, route }) {
             item => item.id === currentId
         );
 
-        // Сохраняем текущий материал при обновлении API
-
         if (existingItem) {
             return existingItem;
         }
-
-        // Сразу выбираем случайный материал
 
         return getRandomItem(currentItems);
 
@@ -253,7 +275,7 @@ export default function HomeScreen({ navigation, route }) {
         ? palette.background
         : '#FFFFFF';
 
-    // Показываем загрузку только при отсутствии кеша
+    // Состояние загрузки
 
     const isLoading =
         !hasHydrated ||
@@ -262,14 +284,14 @@ export default function HomeScreen({ navigation, route }) {
             (!contentLoaded || loading)
         );
 
-    // Показываем ошибку только при отсутствии данных
+    // Ошибка при отсутствии материалов
 
     const showLoadError =
         !isLoading &&
         items.length === 0 &&
         (loadError || Boolean(networkError));
 
-    // Название выбранной категории
+    // Название категории
 
     const categoryName = items.find(item =>
         item.category.id === selectedCategory ||
@@ -279,9 +301,7 @@ export default function HomeScreen({ navigation, route }) {
     // Переключение типа материала
 
     function changeContent(type) {
-
         setContentType(type);
-
     }
 
     // Следующий случайный материал
@@ -508,11 +528,36 @@ export default function HomeScreen({ navigation, route }) {
 
                     <View style={styles.stateContainer}>
 
+                        <View style={[
+                            styles.stateIcon,
+                            { backgroundColor: palette.soft }
+                        ]}>
+
+                            <CloudOff
+                                size={34}
+                                color={palette.primary}
+                                strokeWidth={1.6}
+                            />
+
+                        </View>
+
                         <Text style={[
-                            styles.stateText,
+                            styles.stateTitle,
                             { color: palette.text }
                         ]}>
-                            Не удалось загрузить материалы.
+                            Не удалось загрузить материалы
+                        </Text>
+
+                        <Text style={[
+                            styles.stateText,
+                            { color: palette.secondary }
+                        ]}>
+                            {hasCachedContent
+
+                                ? 'Проверьте подключение к сети и повторите попытку.'
+
+                                : 'Для первой загрузки материалов необходимо подключение к интернету. Проверьте соединение и повторите попытку.'
+                            }
                         </Text>
 
                     </View>
@@ -592,8 +637,6 @@ export default function HomeScreen({ navigation, route }) {
 
                         <View style={styles.cardActions}>
 
-                            {/* Избранное */}
-
                             <TouchableOpacity
                                 style={styles.actionButton}
                                 onPress={toggleFavorite}
@@ -604,16 +647,12 @@ export default function HomeScreen({ navigation, route }) {
                                     size={37}
                                     color={palette.primary}
                                     strokeWidth={1.6}
-                                    fill={
-                                        isFavorite
-                                            ? palette.primary
-                                            : 'transparent'
-                                    }
+                                    fill={isFavorite
+                                        ? palette.primary
+                                        : 'transparent'}
                                 />
 
                             </TouchableOpacity>
-
-                            {/* Поделиться */}
 
                             <TouchableOpacity
                                 style={styles.actionButton}
@@ -650,22 +689,34 @@ export default function HomeScreen({ navigation, route }) {
 
             </AppCard>
 
-            {/* Следующий материал */}
+            {/* Следующий материал или повторная попытка */}
 
             <AppButton
                 title={
-                    contentType === 'quotes'
-                        ? 'Следующая цитата'
-                        : 'Следующая аффирмация'
+                    showLoadError
+
+                        ? 'Повторить попытку'
+
+                        : contentType === 'quotes'
+
+                            ? 'Следующая цитата'
+
+                            : 'Следующая аффирмация'
                 }
                 variant="primary"
                 size="md"
                 leftIcon={<RefreshCw />}
-                onPress={nextContent}
+                onPress={
+                    showLoadError
+                        ? retryContent
+                        : nextContent
+                }
                 disabled={
                     isLoading ||
-                    showLoadError ||
-                    currentItems.length < 2
+                    (
+                        !showLoadError &&
+                        currentItems.length < 2
+                    )
                 }
                 style={styles.nextButton}
             />
@@ -834,6 +885,20 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
         gap: 14
+    },
+
+    stateIcon: {
+        width: 68,
+        height: 68,
+        borderRadius: 34,
+        justifyContent: 'center',
+        alignItems: 'center'
+    },
+
+    stateTitle: {
+        fontSize: 17,
+        fontFamily: 'Manrope_700Bold',
+        textAlign: 'center'
     },
 
     stateText: {

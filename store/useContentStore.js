@@ -7,18 +7,12 @@ import {
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import initialContent from '../data/content.json';
 import { useUserStore } from './useUserStore';
 
 // Адрес API
 
 const API_URL =
     'https://mindflow-api-ayv3.onrender.com/api/content';
-
-// Имитация задержки локальных CRUD-операций
-
-const delay = (ms) =>
-    new Promise(resolve => setTimeout(resolve, ms));
 
 const GUEST_KEY = 'guest';
 const EMPTY_FAVORITES = [];
@@ -52,64 +46,19 @@ function getActiveFavorites(favoritesByUser) {
 
 }
 
-// Применение локальных CRUD-изменений
+// Проверка формата материалов
 
-function applyLocalChanges(items, localChanges) {
+function isValidContent(data) {
 
-    const materials = new Map(
-        items.map(item => [item.id, item])
-    );
-
-    Object.entries(localChanges).forEach(
-        ([id, item]) => {
-
-            if (item === null) {
-                materials.delete(id);
-            } else {
-                materials.set(id, item);
-            }
-
-        }
-    );
-
-    return Array.from(materials.values());
-
-}
-
-// Перенос ранее сохранённых локальных изменений
-
-function migrateLocalChanges(savedItems) {
-
-    if (!Array.isArray(savedItems)) {
-        return {};
-    }
-
-    const changes = {};
-
-    savedItems.forEach(item => {
-
-        const original = initialContent.find(
-            originalItem => originalItem.id === item.id
+    return Array.isArray(data) &&
+        data.every(item =>
+            item &&
+            typeof item.id === 'string' &&
+            typeof item.text === 'string' &&
+            ['quotes', 'affirmations'].includes(item.type) &&
+            typeof item.category?.id === 'string' &&
+            typeof item.category?.name === 'string'
         );
-
-        if (
-            !original ||
-            JSON.stringify(original) !== JSON.stringify(item)
-        ) {
-            changes[item.id] = item;
-        }
-
-    });
-
-    initialContent.forEach(item => {
-
-        if (!savedItems.some(saved => saved.id === item.id)) {
-            changes[item.id] = null;
-        }
-
-    });
-
-    return changes;
 
 }
 
@@ -121,17 +70,16 @@ export const useContentStore = create(
 
             // Начальное состояние
 
-            items: initialContent,
+            items: [],
 
             favorites: EMPTY_FAVORITES,
             favoritesByUser: {},
 
-            localChanges: {},
-
             loading: false,
             networkError: null,
-            dataSource: 'local',
 
+            dataSource: 'none',
+            hasCachedContent: false,
             hasHydrated: false,
 
             // Завершение восстановления данных
@@ -188,11 +136,9 @@ export const useContentStore = create(
 
                     const response = await fetch(API_URL, {
                         method: 'GET',
-
                         headers: {
                             Accept: 'application/json'
                         },
-
                         signal: controller.signal
                     });
 
@@ -208,16 +154,7 @@ export const useContentStore = create(
 
                     // Проверка полученных данных
 
-                    const isValid = Array.isArray(data) &&
-                        data.every(item =>
-                            item &&
-                            typeof item.id === 'string' &&
-                            typeof item.text === 'string' &&
-                            typeof item.type === 'string' &&
-                            typeof item.category?.id === 'string'
-                        );
-
-                    if (!isValid) {
+                    if (!isValidContent(data)) {
 
                         throw new Error(
                             'Некорректный формат данных API'
@@ -225,20 +162,14 @@ export const useContentStore = create(
 
                     }
 
-                    // Сохранение полученных материалов
+                    // Сохранение материалов с сервера
 
-                    set(state => ({
-
-                        items: applyLocalChanges(
-                            data,
-                            state.localChanges
-                        ),
-
+                    set({
+                        items: data,
                         dataSource: 'api',
-
+                        hasCachedContent: true,
                         networkError: null
-
-                    }));
+                    });
 
                     console.log(
                         `API: загружено материалов — ${data.length}`
@@ -248,17 +179,32 @@ export const useContentStore = create(
 
                 } catch (error) {
 
-                    // При ошибке используем локальный кеш
+                    // При ошибке сохраняем предыдущий кеш
+
+                    const hasCache = get().hasCachedContent;
 
                     set({
                         networkError: error.message,
-                        dataSource: 'cache'
+                        dataSource: hasCache
+                            ? 'cache'
+                            : 'none'
                     });
 
-                    console.log(
-                        'API недоступно. Используются локальные данные.',
-                        error.message
-                    );
+                    if (hasCache) {
+
+                        console.log(
+                            'API недоступно. Используется кеш.',
+                            error.message
+                        );
+
+                    } else {
+
+                        console.log(
+                            'API недоступно. Кеш отсутствует.',
+                            error.message
+                        );
+
+                    }
 
                     return get().items;
 
@@ -269,141 +215,6 @@ export const useContentStore = create(
                     set({ loading: false });
 
                 }
-
-            },
-
-            // CREATE — добавление материала
-
-            addContent: async (item) => {
-
-                await delay(300);
-
-                const newItem = {
-                    ...item,
-
-                    id: `item-${Date.now()}-${Math.random()
-                        .toString(36)
-                        .slice(2, 8)}`
-                };
-
-                set(state => ({
-
-                    items: [
-                        ...state.items,
-                        newItem
-                    ],
-
-                    localChanges: {
-                        ...state.localChanges,
-                        [newItem.id]: newItem
-                    }
-
-                }));
-
-                return newItem;
-
-            },
-
-            // UPDATE — обновление материала
-
-            updateContent: async (id, changes) => {
-
-                await delay(300);
-
-                set(state => {
-
-                    const item = state.items.find(
-                        item => item.id === id
-                    );
-
-                    if (!item) {
-                        return state;
-                    }
-
-                    const updatedItem = {
-
-                        ...item,
-                        ...changes,
-
-                        id: item.id,
-
-                        author: {
-                            ...item.author,
-                            ...changes.author
-                        },
-
-                        category: {
-                            ...item.category,
-                            ...changes.category
-                        },
-
-                        metadata: {
-                            ...item.metadata,
-                            ...changes.metadata
-                        }
-
-                    };
-
-                    return {
-
-                        items: state.items.map(item =>
-                            item.id === id
-                                ? updatedItem
-                                : item
-                        ),
-
-                        localChanges: {
-                            ...state.localChanges,
-                            [id]: updatedItem
-                        }
-
-                    };
-
-                });
-
-            },
-
-            // DELETE — удаление материала
-
-            deleteContent: async (id) => {
-
-                await delay(300);
-
-                set(state => {
-
-                    const updatedFavorites = {};
-
-                    Object.entries(
-                        state.favoritesByUser
-                    ).forEach(([key, favorites]) => {
-
-                        updatedFavorites[key] =
-                            favorites.filter(
-                                favoriteId => favoriteId !== id
-                            );
-
-                    });
-
-                    return {
-
-                        items: state.items.filter(
-                            item => item.id !== id
-                        ),
-
-                        localChanges: {
-                            ...state.localChanges,
-                            [id]: null
-                        },
-
-                        favoritesByUser: updatedFavorites,
-
-                        favorites: getActiveFavorites(
-                            updatedFavorites
-                        )
-
-                    };
-
-                });
 
             },
 
@@ -443,21 +254,19 @@ export const useContentStore = create(
                         ];
 
                     return {
-
                         favorites: updatedFavorites,
 
                         favoritesByUser: {
                             ...state.favoritesByUser,
                             [key]: updatedFavorites
                         }
-
                     };
 
                 });
 
             },
 
-            // Проверка избранного
+            // Проверка наличия в избранном
 
             isFavorite: (id) => {
 
@@ -505,6 +314,8 @@ export const useContentStore = create(
 
             name: 'mindflow-content-storage',
 
+            version: 1,
+
             storage: createJSONStorage(
                 () => AsyncStorage
             ),
@@ -514,14 +325,39 @@ export const useContentStore = create(
             partialize: (state) => ({
 
                 items: state.items,
-
                 favoritesByUser: state.favoritesByUser,
-
-                localChanges: state.localChanges
+                hasCachedContent: state.hasCachedContent
 
             }),
 
-            // Поддержка ранее сохранённых данных
+            // Переход со старого хранилища
+
+            migrate: (persistedState, version) => {
+
+                if (version === 0) {
+
+                    const saved = persistedState || {};
+
+                    return {
+
+                        items: [],
+
+                        favoritesByUser:
+                            saved.favoritesByUser || {
+                                [GUEST_KEY]: saved.favorites || []
+                            },
+
+                        hasCachedContent: false
+
+                    };
+
+                }
+
+                return persistedState;
+
+            },
+
+            // Восстановление сохранённых данных
 
             merge: (persistedState, currentState) => {
 
@@ -532,14 +368,23 @@ export const useContentStore = create(
                         [GUEST_KEY]: saved.favorites || []
                     };
 
+                const hasCache =
+                    saved.hasCachedContent === true &&
+                    isValidContent(saved.items);
+
                 return {
 
                     ...currentState,
 
-                    items: saved.items || currentState.items,
+                    items: hasCache
+                        ? saved.items
+                        : [],
 
-                    localChanges: saved.localChanges ??
-                        migrateLocalChanges(saved.items),
+                    hasCachedContent: hasCache,
+
+                    dataSource: hasCache
+                        ? 'cache'
+                        : 'none',
 
                     favoritesByUser,
 
@@ -553,22 +398,22 @@ export const useContentStore = create(
 
             // Восстановление при запуске
 
-            onRehydrateStorage: () => (state, error) => {
+            onRehydrateStorage: (initialState) =>
+                (state, error) => {
 
-                if (error) {
+                    if (error) {
 
-                    console.log(
-                        'Ошибка восстановления материалов:',
-                        error
-                    );
+                        console.log(
+                            'Ошибка восстановления материалов:',
+                            error
+                        );
 
-                    return;
+                    }
+
+                    (state || initialState)
+                        .setHasHydrated(true);
 
                 }
-
-                state?.setHasHydrated(true);
-
-            }
 
         }
 
