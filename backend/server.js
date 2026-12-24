@@ -2,6 +2,7 @@ const express = require('express');
 
 const pool = require('./db');
 const authRoutes = require('./routes/auth');
+const favoritesRoutes = require('./routes/favorites');
 
 const app = express();
 
@@ -14,6 +15,10 @@ app.use(express.json());
 // Маршруты авторизации
 
 app.use('/api/auth', authRoutes);
+
+// Маршруты избранного
+
+app.use('/api/favorites', favoritesRoutes);
 
 // Главная страница API
 
