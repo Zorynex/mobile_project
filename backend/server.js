@@ -1,7 +1,6 @@
 const express = require('express');
 
 const pool = require('./db');
-const content = require('./data/content.json');
 
 const app = express();
 
@@ -36,54 +35,124 @@ app.get('/api/db-test', async (req, res) => {
             });
         }
 
-        await pool.query('SELECT 1');
+        const result = await pool.query(`
+            SELECT COUNT(*)::INTEGER AS count
+            FROM content
+        `);
 
         res.json({
             status: 'success',
-            message: 'PostgreSQL успешно подключена'
+            message: 'PostgreSQL успешно подключена',
+            materials: result.rows[0].count
         });
 
     } catch (error) {
 
-        console.error(
-            'Ошибка подключения к БД:',
-            error.code
-        );
+        console.error('Ошибка PostgreSQL:', error.code);
 
         res.status(503).json({
             status: 'error',
-            message: 'Ошибка подключения к PostgreSQL'
+            message: 'База данных недоступна'
         });
 
     }
 
 });
 
+// Основной запрос получения материалов
+
+const contentQuery = `
+    SELECT
+        c.id,
+        c.type,
+        c.text,
+        c.author,
+        json_build_object(
+            'id', cat.id,
+            'name', cat.name
+        ) AS category,
+        c.metadata
+    FROM content c
+    JOIN categories cat
+        ON c.category_id = cat.id
+`;
+
 // Получение всех материалов
 
-app.get('/api/content', (req, res) => {
+app.get('/api/content', async (req, res) => {
 
-    res.json(content);
+    try {
+
+        if (!process.env.DATABASE_URL) {
+            return res.status(503).json({
+                message: 'База данных не настроена'
+            });
+        }
+
+        const result = await pool.query(`
+            ${contentQuery}
+            ORDER BY
+                CASE WHEN c.type = 'quotes' THEN 0 ELSE 1 END,
+                LENGTH(c.id),
+                c.id
+        `);
+
+        res.json(result.rows);
+
+    } catch (error) {
+
+        console.error(
+            'Ошибка получения материалов:',
+            error.code
+        );
+
+        res.status(503).json({
+            message: 'Не удалось загрузить материалы'
+        });
+
+    }
 
 });
 
 // Получение материала по ID
 
-app.get('/api/content/:id', (req, res) => {
+app.get('/api/content/:id', async (req, res) => {
 
-    const item = content.find(
-        item => item.id === req.params.id
-    );
+    try {
 
-    if (!item) {
+        if (!process.env.DATABASE_URL) {
+            return res.status(503).json({
+                message: 'База данных не настроена'
+            });
+        }
 
-        return res.status(404).json({
-            message: 'Материал не найден'
+        const result = await pool.query(`
+            ${contentQuery}
+            WHERE c.id = $1
+        `, [req.params.id]);
+
+        if (result.rows.length === 0) {
+
+            return res.status(404).json({
+                message: 'Материал не найден'
+            });
+
+        }
+
+        res.json(result.rows[0]);
+
+    } catch (error) {
+
+        console.error(
+            'Ошибка получения материала:',
+            error.code
+        );
+
+        res.status(503).json({
+            message: 'Не удалось загрузить материал'
         });
 
     }
-
-    res.json(item);
 
 });
 
@@ -97,9 +166,7 @@ if (require.main === module) {
             `MindFlow API запущен: http://localhost:${PORT}`
         );
 
-        console.log(
-            `Количество материалов: ${content.length}`
-        );
+        console.log('Источник материалов: PostgreSQL');
 
     });
 
