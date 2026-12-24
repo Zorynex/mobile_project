@@ -8,6 +8,7 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
+    Keyboard,
     Alert
 } from 'react-native';
 
@@ -22,28 +23,45 @@ export default function LoginScreen({ navigation, route }) {
 
     const { palette } = useAppTheme();
 
-    const loginUser = useUserStore(state => state.loginUser);
-    const hasHydrated = useUserStore(state => state.hasHydrated);
+    const loginUser = useUserStore(
+        state => state.loginUser
+    );
+
+    const hasHydrated = useUserStore(
+        state => state.hasHydrated
+    );
+
+    const authLoading = useUserStore(
+        state => state.authLoading
+    );
 
     const incomingLogin = route?.params?.login;
 
     const [login, setLogin] = useState(incomingLogin ?? '');
     const [password, setPassword] = useState('');
 
-    // Получение логина после регистрации
+    // Получение логина при переходе между экранами
 
     useEffect(() => {
+
         if (typeof incomingLogin === 'string') {
             setLogin(incomingLogin);
             setPassword('');
         }
+
     }, [incomingLogin]);
 
     // Обработка входа
 
-    function handleLogin() {
+    async function handleLogin() {
 
-        if (!login.trim() || !password) {
+        if (!hasHydrated || authLoading) {
+            return;
+        }
+
+        const cleanLogin = login.trim();
+
+        if (!cleanLogin || !password) {
 
             Alert.alert(
                 'Вход',
@@ -53,13 +71,20 @@ export default function LoginScreen({ navigation, route }) {
             return;
         }
 
-        const result = loginUser(login);
+        Keyboard.dismiss();
+
+        // Авторизация через сервер
+
+        const result = await loginUser(
+            cleanLogin,
+            password
+        );
 
         if (!result.success) {
 
             Alert.alert(
-                'Вход',
-                result.message
+                'Ошибка входа',
+                result.message || 'Не удалось войти в аккаунт.'
             );
 
             return;
@@ -67,10 +92,8 @@ export default function LoginScreen({ navigation, route }) {
 
         setPassword('');
 
-        navigation.reset({
-            index: 0,
-            routes: [{ name: 'Main' }]
-        });
+        // Переход выполняется автоматически
+        // через AppNavigator
 
     }
 
@@ -82,7 +105,9 @@ export default function LoginScreen({ navigation, route }) {
                 { backgroundColor: palette.background }
             ]}
             behavior={
-                Platform.OS === 'ios' ? 'padding' : 'height'
+                Platform.OS === 'ios'
+                    ? 'padding'
+                    : 'height'
             }
         >
 
@@ -103,7 +128,9 @@ export default function LoginScreen({ navigation, route }) {
                         styles.slogan,
                         { color: palette.secondary }
                     ]}>
+
                         Вдохновение в каждом дне
+
                     </Text>
 
                 </View>
@@ -114,14 +141,18 @@ export default function LoginScreen({ navigation, route }) {
                     styles.title,
                     { color: palette.text }
                 ]}>
+
                     С возвращением!
+
                 </Text>
 
                 <Text style={[
                     styles.subtitle,
                     { color: palette.secondary }
                 ]}>
+
                     Войдите в свой аккаунт.
+
                 </Text>
 
                 {/* Поля ввода */}
@@ -151,10 +182,14 @@ export default function LoginScreen({ navigation, route }) {
 
                     <TouchableOpacity
                         style={styles.forgotButton}
+                        disabled={authLoading}
                         onPress={() =>
-                            navigation.navigate('ForgotPassword', {
-                                login: login.trim()
-                            })
+                            navigation.navigate(
+                                'ForgotPassword',
+                                {
+                                    login: login.trim()
+                                }
+                            )
                         }
                     >
 
@@ -162,18 +197,12 @@ export default function LoginScreen({ navigation, route }) {
                             styles.forgotText,
                             { color: palette.primary }
                         ]}>
+
                             Забыли пароль?
+
                         </Text>
 
                     </TouchableOpacity>
-
-                    <Text style={[
-                        styles.hint,
-                        { color: palette.secondary }
-                    ]}>
-                        Демонстрационный режим: пароль пока не
-                        проверяется. Используйте тестовые данные.
-                    </Text>
 
                 </View>
 
@@ -182,11 +211,15 @@ export default function LoginScreen({ navigation, route }) {
                 <View style={styles.bottomContainer}>
 
                     <AppButton
-                        title="Войти"
+                        title={
+                            authLoading
+                                ? 'Выполняется вход...'
+                                : 'Войти'
+                        }
                         variant="primary"
                         size="md"
                         onPress={handleLogin}
-                        disabled={!hasHydrated}
+                        disabled={!hasHydrated || authLoading}
                         style={styles.loginButton}
                     />
 
@@ -194,11 +227,14 @@ export default function LoginScreen({ navigation, route }) {
                         styles.accountText,
                         { color: palette.secondary }
                     ]}>
+
                         Нет аккаунта?
+
                     </Text>
 
                     <TouchableOpacity
                         style={styles.registerButton}
+                        disabled={authLoading}
                         onPress={() =>
                             navigation.navigate('Register')
                         }
@@ -208,7 +244,9 @@ export default function LoginScreen({ navigation, route }) {
                             styles.registerText,
                             { color: palette.primary }
                         ]}>
+
                             Зарегистрироваться
+
                         </Text>
 
                     </TouchableOpacity>
@@ -273,13 +311,6 @@ const styles = StyleSheet.create({
     forgotText: {
         fontSize: 12,
         fontFamily: 'Manrope_500Medium'
-    },
-
-    hint: {
-        fontSize: 11,
-        lineHeight: 17,
-        fontFamily: 'Manrope_400Regular',
-        marginTop: 16
     },
 
     bottomContainer: {

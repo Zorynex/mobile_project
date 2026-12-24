@@ -8,6 +8,7 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
+    Keyboard,
     Alert
 } from 'react-native';
 
@@ -27,50 +28,44 @@ export default function ResetPasswordScreen({
 
     const { palette } = useAppTheme();
 
-    const users = useUserStore(state => state.users);
+    const resetPassword = useUserStore(
+        state => state.resetPassword
+    );
 
     const hasHydrated = useUserStore(
         state => state.hasHydrated
     );
 
-    // Получаем логин с предыдущего экрана
+    const authLoading = useUserStore(
+        state => state.authLoading
+    );
+
+    // Получаем данные с предыдущего экрана
 
     const login = route?.params?.login ?? '';
 
-    // Проверяем существование аккаунта
+    const resetToken = route?.params?.resetToken ?? '';
 
-    const user = users.find(
-        item =>
-            item.login.toLowerCase() ===
-            login.trim().toLowerCase()
+    const hasRecoveryData = Boolean(
+        login.trim() && resetToken
     );
 
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
 
-    // Проверка нового пароля
+    // Сохранение нового пароля
 
-    function handleSavePassword() {
+    async function handleSavePassword() {
 
-        if (!hasHydrated) {
+        if (!hasHydrated || authLoading) {
             return;
         }
 
-        if (!login.trim()) {
+        if (!hasRecoveryData) {
 
             Alert.alert(
                 'Ошибка',
-                'Не удалось получить логин. Вернитесь на предыдущий экран.'
-            );
-
-            return;
-        }
-
-        if (!user) {
-
-            Alert.alert(
-                'Ошибка',
-                'Пользователь не найден.'
+                'Необходимо повторно пройти проверку кодовой фразы.'
             );
 
             return;
@@ -86,11 +81,14 @@ export default function ResetPasswordScreen({
             return;
         }
 
-        if (password.length < 6) {
+        if (
+            password.trim().length < 15 ||
+            password.length > 128
+        ) {
 
             Alert.alert(
                 'Ошибка',
-                'Пароль должен содержать минимум 6 символов.'
+                'Пароль должен содержать от 15 до 128 символов.'
             );
 
             return;
@@ -106,16 +104,35 @@ export default function ResetPasswordScreen({
             return;
         }
 
-        // Очистка введённых данных
+        Keyboard.dismiss();
+
+        // Изменение пароля через сервер
+
+        const result = await resetPassword(
+            resetToken,
+            password
+        );
+
+        if (!result.success) {
+
+            Alert.alert(
+                'Ошибка',
+                result.message || 'Не удалось изменить пароль.'
+            );
+
+            return;
+        }
+
+        // Очистка полей
 
         setPassword('');
         setConfirmPassword('');
 
-        // Демонстрационное восстановление пароля
+        // Возвращение на экран входа
 
         Alert.alert(
-            'Проверка пройдена',
-            `Проверка полей для аккаунта ${user.login} завершена. Пароль не изменён. Сохранение будет доступно после подключения сервера.`,
+            'Пароль изменён',
+            'Теперь вы можете войти в аккаунт с новым паролем.',
             [
                 {
                     text: 'Продолжить',
@@ -127,9 +144,8 @@ export default function ResetPasswordScreen({
                             routes: [
                                 {
                                     name: 'Login',
-
                                     params: {
-                                        login: user.login
+                                        login
                                     }
                                 }
                             ]
@@ -137,7 +153,10 @@ export default function ResetPasswordScreen({
 
                     }
                 }
-            ]
+            ],
+            {
+                cancelable: false
+            }
         );
 
     }
@@ -150,7 +169,9 @@ export default function ResetPasswordScreen({
                 { backgroundColor: palette.background }
             ]}
             behavior={
-                Platform.OS === 'ios' ? 'padding' : 'height'
+                Platform.OS === 'ios'
+                    ? 'padding'
+                    : 'height'
             }
         >
 
@@ -165,6 +186,7 @@ export default function ResetPasswordScreen({
 
                 <TouchableOpacity
                     style={styles.backButton}
+                    disabled={authLoading}
                     onPress={() => navigation.goBack()}
                 >
 
@@ -172,7 +194,9 @@ export default function ResetPasswordScreen({
                         styles.backText,
                         { color: palette.primary }
                     ]}>
+
                         ‹ Назад
+
                     </Text>
 
                 </TouchableOpacity>
@@ -198,14 +222,18 @@ export default function ResetPasswordScreen({
                     styles.title,
                     { color: palette.text }
                 ]}>
+
                     Новый пароль
+
                 </Text>
 
                 <Text style={[
                     styles.subtitle,
                     { color: palette.secondary }
                 ]}>
+
                     Придумайте новый пароль для своего аккаунта.
+
                 </Text>
 
                 {/* Аккаунт */}
@@ -221,22 +249,26 @@ export default function ResetPasswordScreen({
                         styles.accountLabel,
                         { color: palette.secondary }
                     ]}>
+
                         Аккаунт
+
                     </Text>
 
                     <Text style={[
                         styles.accountLogin,
                         {
-                            color: user
+                            color: hasRecoveryData
                                 ? palette.primary
                                 : palette.error || '#C64545'
                         }
                     ]}>
+
                         {!hasHydrated
                             ? 'Загрузка...'
-                            : user
-                                ? user.login
-                                : 'Аккаунт не найден'}
+                            : hasRecoveryData
+                                ? login
+                                : 'Требуется проверка'}
+
                     </Text>
 
                 </AppCard>
@@ -269,10 +301,11 @@ export default function ResetPasswordScreen({
                         styles.hint,
                         { color: palette.secondary }
                     ]}>
-                        Демонстрационный режим: проверяется
-                        корректность заполнения полей.
-                        Новый пароль пока не сохраняется.
-                        Используйте тестовые данные.
+
+                        Новый пароль должен содержать минимум
+                        15 символов и отличаться от предыдущего
+                        пароля и кодовой фразы.
+
                     </Text>
 
                 </View>
@@ -282,11 +315,19 @@ export default function ResetPasswordScreen({
                 <View style={styles.bottomContainer}>
 
                     <AppButton
-                        title="Проверить пароль"
+                        title={
+                            authLoading
+                                ? 'Сохранение...'
+                                : 'Сохранить пароль'
+                        }
                         variant="primary"
                         size="md"
                         onPress={handleSavePassword}
-                        disabled={!hasHydrated}
+                        disabled={
+                            !hasHydrated ||
+                            authLoading ||
+                            !hasRecoveryData
+                        }
                         style={styles.saveButton}
                     />
 

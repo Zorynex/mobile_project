@@ -8,6 +8,7 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
+    Keyboard,
     Alert
 } from 'react-native';
 
@@ -26,10 +27,16 @@ export default function ForgotPasswordScreen({
 
     const { palette } = useAppTheme();
 
-    const users = useUserStore(state => state.users);
+    const recoverPassword = useUserStore(
+        state => state.recoverPassword
+    );
 
     const hasHydrated = useUserStore(
         state => state.hasHydrated
+    );
+
+    const authLoading = useUserStore(
+        state => state.authLoading
     );
 
     const incomingLogin = route?.params?.login;
@@ -51,11 +58,17 @@ export default function ForgotPasswordScreen({
 
     }, [incomingLogin]);
 
-    // Проверка заполненности полей
+    // Восстановление пароля
 
-    function handleContinue() {
+    async function handleContinue() {
 
-        if (!login.trim() || !secretWord.trim()) {
+        if (!hasHydrated || authLoading) {
+            return;
+        }
+
+        const cleanLogin = login.trim();
+
+        if (!cleanLogin || !secretWord.trim()) {
 
             Alert.alert(
                 'Восстановление пароля',
@@ -65,36 +78,44 @@ export default function ForgotPasswordScreen({
             return;
         }
 
-        if (!hasHydrated) {
-            return;
-        }
+        Keyboard.dismiss();
 
-        // Поиск зарегистрированного пользователя
+        // Проверка данных через сервер
 
-        const normalizedLogin =
-            login.trim().toLowerCase();
-
-        const user = users.find(
-            item =>
-                item.login.toLowerCase() === normalizedLogin
+        const result = await recoverPassword(
+            cleanLogin,
+            secretWord
         );
 
-        if (!user) {
+        if (!result.success) {
 
             Alert.alert(
                 'Восстановление пароля',
-                'Пользователь с таким логином не найден.'
+                result.message || 'Не удалось проверить данные.'
             );
 
             return;
         }
 
-        // Проверка кодового слова пока демонстрационная
+        // Проверка получения токена
+
+        if (!result.resetToken) {
+
+            Alert.alert(
+                'Ошибка',
+                'Не удалось получить токен восстановления.'
+            );
+
+            return;
+        }
 
         setSecretWord('');
 
+        // Переход на экран нового пароля
+
         navigation.navigate('ResetPassword', {
-            login: user.login
+            login: cleanLogin,
+            resetToken: result.resetToken
         });
 
     }
@@ -107,7 +128,9 @@ export default function ForgotPasswordScreen({
                 { backgroundColor: palette.background }
             ]}
             behavior={
-                Platform.OS === 'ios' ? 'padding' : 'height'
+                Platform.OS === 'ios'
+                    ? 'padding'
+                    : 'height'
             }
         >
 
@@ -122,6 +145,7 @@ export default function ForgotPasswordScreen({
 
                 <TouchableOpacity
                     style={styles.backButton}
+                    disabled={authLoading}
                     onPress={() => navigation.goBack()}
                 >
 
@@ -129,7 +153,9 @@ export default function ForgotPasswordScreen({
                         styles.backText,
                         { color: palette.primary }
                     ]}>
+
                         ‹ Назад
+
                     </Text>
 
                 </TouchableOpacity>
@@ -155,15 +181,19 @@ export default function ForgotPasswordScreen({
                     styles.title,
                     { color: palette.text }
                 ]}>
+
                     Забыли пароль?
+
                 </Text>
 
                 <Text style={[
                     styles.subtitle,
                     { color: palette.secondary }
                 ]}>
-                    Введите логин и кодовое слово,
-                    указанное при регистрации.
+
+                    Введите логин и кодовую фразу,
+                    указанную при регистрации.
+
                 </Text>
 
                 {/* Поля ввода */}
@@ -180,24 +210,14 @@ export default function ForgotPasswordScreen({
                     />
 
                     <AppInput
-                        label="Кодовое слово"
-                        placeholder="Введите кодовое слово"
+                        label="Кодовая фраза"
+                        placeholder="Введите кодовую фразу"
                         value={secretWord}
                         onChangeText={setSecretWord}
                         autoCapitalize="none"
                         autoCorrect={false}
                         secure
                     />
-
-                    <Text style={[
-                        styles.hint,
-                        { color: palette.secondary }
-                    ]}>
-                        Демонстрационный режим: проверяется
-                        только наличие аккаунта. Кодовое
-                        слово пока не проверяется.
-                        Используйте тестовые данные.
-                    </Text>
 
                 </View>
 
@@ -206,22 +226,31 @@ export default function ForgotPasswordScreen({
                 <View style={styles.bottomContainer}>
 
                     <AppButton
-                        title="Продолжить"
+                        title={
+                            authLoading
+                                ? 'Проверка...'
+                                : 'Продолжить'
+                        }
                         variant="primary"
                         size="md"
                         onPress={handleContinue}
-                        disabled={!hasHydrated}
+                        disabled={!hasHydrated || authLoading}
                         style={styles.continueButton}
                     />
 
                     <TouchableOpacity
                         style={styles.loginButton}
+                        disabled={authLoading}
                         onPress={() => {
 
                             if (navigation.canGoBack()) {
+
                                 navigation.goBack();
+
                             } else {
+
                                 navigation.navigate('Login');
+
                             }
 
                         }}
@@ -231,7 +260,9 @@ export default function ForgotPasswordScreen({
                             styles.loginText,
                             { color: palette.primary }
                         ]}>
+
                             Вернуться ко входу
+
                         </Text>
 
                     </TouchableOpacity>
@@ -298,13 +329,6 @@ const styles = StyleSheet.create({
 
     form: {
         marginTop: 28
-    },
-
-    hint: {
-        fontSize: 11,
-        lineHeight: 17,
-        fontFamily: 'Manrope_400Regular',
-        marginTop: 16
     },
 
     bottomContainer: {

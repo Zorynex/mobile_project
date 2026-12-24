@@ -39,6 +39,10 @@ export default function ProfileScreen({ navigation }) {
         state => state.hasHydrated
     );
 
+    const authLoading = useUserStore(
+        state => state.authLoading
+    );
+
     const updateProfile = useUserStore(
         state => state.updateProfile
     );
@@ -47,51 +51,41 @@ export default function ProfileScreen({ navigation }) {
         state => state.logout
     );
 
-    const [name, setName] = useState(
-        currentUser?.name || ''
-    );
-
-    const [login, setLogin] = useState(
-        currentUser?.login || ''
-    );
-
     const [interests, setInterests] = useState(
         currentUser?.interests || []
     );
 
-    // Загрузка данных пользователя
+    // Данные серверного пользователя
+
+    const name = currentUser?.name || '';
+    const login = currentUser?.login || '';
+
+    // Загрузка интересов пользователя
 
     useEffect(() => {
 
-        if (!hasHydrated) {
-            return;
-        }
+        setInterests(
+            currentUser?.interests || []
+        );
 
-        if (!currentUser) {
-
-            if (navigation.isFocused()) {
-                navigation.replace('Login');
-            }
-
-            return;
-        }
-
-        setName(currentUser.name);
-        setLogin(currentUser.login);
-        setInterests(currentUser.interests || []);
-
-    }, [currentUser, hasHydrated, navigation]);
+    }, [currentUser?.id, currentUser?.interests]);
 
     // Переключение интересов
 
     function toggleInterest(item) {
 
+        if (authLoading) {
+            return;
+        }
+
         setInterests(previous => {
 
             if (previous.includes(item)) {
+
                 return previous.filter(
                     interest => interest !== item
                 );
+
             }
 
             return [...previous, item];
@@ -100,23 +94,15 @@ export default function ProfileScreen({ navigation }) {
 
     }
 
-    // Сохранение изменений
+    // Сохранение интересов
 
     function handleSave() {
 
-        if (!name.trim() || !login.trim()) {
-
-            Alert.alert(
-                'Ошибка',
-                'Имя и логин не могут быть пустыми.'
-            );
-
+        if (!currentUser || authLoading) {
             return;
         }
 
         const result = updateProfile({
-            name: name.trim(),
-            login: login.trim(),
             interests
         });
 
@@ -124,7 +110,7 @@ export default function ProfileScreen({ navigation }) {
 
             Alert.alert(
                 'Ошибка',
-                result.message
+                result.message || 'Не удалось сохранить изменения.'
             );
 
             return;
@@ -132,7 +118,7 @@ export default function ProfileScreen({ navigation }) {
 
         Alert.alert(
             'Готово!',
-            'Изменения профиля сохранены.'
+            'Ваши интересы сохранены на устройстве.'
         );
 
     }
@@ -140,6 +126,10 @@ export default function ProfileScreen({ navigation }) {
     // Выход из аккаунта
 
     function handleLogout() {
+
+        if (authLoading) {
+            return;
+        }
 
         Alert.alert(
             'Выход из аккаунта',
@@ -153,16 +143,22 @@ export default function ProfileScreen({ navigation }) {
                     text: 'Выйти',
                     style: 'destructive',
 
-                    onPress: () => {
+                    onPress: async () => {
 
-                        logout();
+                        const result = await logout();
 
-                        navigation.reset({
-                            index: 0,
-                            routes: [
-                                { name: 'Login' }
-                            ]
-                        });
+                        if (result?.success === false) {
+
+                            Alert.alert(
+                                'Ошибка',
+                                result.message ||
+                                'Не удалось выйти из аккаунта.'
+                            );
+
+                        }
+
+                        // Переход на Login выполняется
+                        // автоматически через AppNavigator
 
                     }
                 }
@@ -226,6 +222,7 @@ export default function ProfileScreen({ navigation }) {
 
                 <TouchableOpacity
                     style={styles.backButton}
+                    disabled={authLoading}
                     onPress={() => navigation.goBack()}
                 >
 
@@ -233,7 +230,9 @@ export default function ProfileScreen({ navigation }) {
                         styles.backText,
                         { color: palette.primary }
                     ]}>
+
                         ‹ Назад
+
                     </Text>
 
                 </TouchableOpacity>
@@ -244,7 +243,9 @@ export default function ProfileScreen({ navigation }) {
                     styles.title,
                     { color: palette.text }
                 ]}>
+
                     Профиль
+
                 </Text>
 
                 {/* Аватар и информация */}
@@ -260,7 +261,9 @@ export default function ProfileScreen({ navigation }) {
                             styles.avatarLetter,
                             { color: palette.primary }
                         ]}>
+
                             {avatarLetter}
+
                         </Text>
 
                     </View>
@@ -269,14 +272,18 @@ export default function ProfileScreen({ navigation }) {
                         styles.profileName,
                         { color: palette.text }
                     ]}>
+
                         {name || 'Пользователь'}
+
                     </Text>
 
                     <Text style={[
                         styles.profileLogin,
                         { color: palette.secondary }
                     ]}>
+
                         @{login}
+
                     </Text>
 
                 </View>
@@ -289,30 +296,36 @@ export default function ProfileScreen({ navigation }) {
                         styles.sectionTitle,
                         { color: palette.text }
                     ]}>
+
                         Личные данные
+
                     </Text>
 
                     <View style={styles.inputGroup}>
 
                         <AppInput
                             label="Имя"
-                            placeholder="Введите имя"
                             value={name}
-                            onChangeText={setName}
-                            autoCapitalize="none"
-                            autoCorrect={false}
+                            editable={false}
                         />
 
                         <AppInput
                             label="Логин"
-                            placeholder="Введите логин"
                             value={login}
-                            onChangeText={setLogin}
-                            autoCapitalize="none"
-                            autoCorrect={false}
+                            editable={false}
                         />
 
                     </View>
+
+                    <Text style={[
+                        styles.hint,
+                        { color: palette.secondary }
+                    ]}>
+
+                        Редактирование личных данных
+                        пока недоступно.
+
+                    </Text>
 
                 </View>
 
@@ -324,7 +337,9 @@ export default function ProfileScreen({ navigation }) {
                         styles.sectionTitle,
                         { color: palette.text }
                     ]}>
+
                         Мои интересы
+
                     </Text>
 
                     <View style={styles.interestsContainer}>
@@ -344,7 +359,6 @@ export default function ProfileScreen({ navigation }) {
                                             backgroundColor: selected
                                                 ? palette.soft
                                                 : palette.surface,
-
                                             borderColor: selected
                                                 ? palette.primary
                                                 : palette.border
@@ -353,10 +367,12 @@ export default function ProfileScreen({ navigation }) {
                                     onPress={() =>
                                         toggleInterest(item)
                                     }
+                                    disabled={authLoading}
                                     activeOpacity={0.75}
                                     accessibilityRole="button"
                                     accessibilityState={{
-                                        selected
+                                        selected,
+                                        disabled: authLoading
                                     }}
                                 >
 
@@ -368,7 +384,9 @@ export default function ProfileScreen({ navigation }) {
                                                 : palette.secondary
                                         }
                                     ]}>
+
                                         {item}
+
                                     </Text>
 
                                 </TouchableOpacity>
@@ -390,20 +408,29 @@ export default function ProfileScreen({ navigation }) {
                         variant="primary"
                         size="md"
                         onPress={handleSave}
+                        disabled={authLoading}
                         style={styles.saveButton}
                     />
 
                     <TouchableOpacity
                         style={[
                             styles.logoutButton,
-                            { borderColor: '#C05D7D' }
+                            {
+                                borderColor: '#C05D7D',
+                                opacity: authLoading ? 0.6 : 1
+                            }
                         ]}
                         onPress={handleLogout}
+                        disabled={authLoading}
                         activeOpacity={0.8}
                     >
 
                         <Text style={styles.logoutText}>
-                            Выйти из аккаунта
+
+                            {authLoading
+                                ? 'Выход...'
+                                : 'Выйти из аккаунта'}
+
                         </Text>
 
                     </TouchableOpacity>
@@ -500,6 +527,13 @@ const styles = StyleSheet.create({
 
     inputGroup: {
         gap: 12
+    },
+
+    hint: {
+        fontSize: 11,
+        lineHeight: 16,
+        fontFamily: 'Manrope_400Regular',
+        marginTop: 4
     },
 
     interestsSection: {

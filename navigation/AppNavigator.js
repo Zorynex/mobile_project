@@ -1,5 +1,8 @@
-
-import { View, StyleSheet } from 'react-native';
+import {
+    View,
+    StyleSheet,
+    ActivityIndicator
+} from 'react-native';
 
 import {
     NavigationContainer,
@@ -41,11 +44,12 @@ import ProfileScreen from '../screens/ProfileScreen';
 // Тестирование компонентов
 
 import ComponentTestScreen from '../screens/ComponentTestScreen';
-import ContentStoreTestScreen from '../screens/ContentStoreTestScreen';
 
-// Контексты
+// Контексты и хранилища
 
 import { useAppTheme } from '../store/ThemeContext';
+import { useUserStore } from '../store/useUserStore';
+
 import { FavoritesProvider } from '../store/FavoritesContext';
 import { WidgetProvider } from '../store/WidgetContext';
 import { NotificationProvider } from '../store/NotificationContext';
@@ -67,8 +71,10 @@ function BottomTabs() {
     const { palette } = useAppTheme();
 
     return (
+
         <Tab.Navigator
             screenOptions={({ route }) => ({
+
                 headerShown: false,
 
                 tabBarActiveTintColor: palette.primary,
@@ -92,6 +98,7 @@ function BottomTabs() {
                     const Icon = icons[route.name];
 
                     return (
+
                         <View
                             style={[
                                 styles.iconContainer,
@@ -102,13 +109,18 @@ function BottomTabs() {
                                 }
                             ]}
                         >
+
                             <Icon
                                 size={24}
                                 color={color}
                             />
+
                         </View>
+
                     );
+
                 }
+
             })}
         >
 
@@ -137,7 +149,9 @@ function BottomTabs() {
             />
 
         </Tab.Navigator>
+
     );
+
 }
 
 // Главный навигатор
@@ -146,11 +160,30 @@ export default function AppNavigator() {
 
     const { palette, theme } = useAppTheme();
 
+    const hasHydrated = useUserStore(
+        state => state.hasHydrated
+    );
+
+    const currentUserId = useUserStore(
+        state => state.currentUserId
+    );
+
+    const token = useUserStore(
+        state => state.token
+    );
+
+    // Проверка наличия авторизации
+
+    const isAuthenticated = Boolean(
+        currentUserId && token
+    );
+
     const baseTheme = theme === 'dark'
         ? DarkTheme
         : DefaultTheme;
 
     const navigationTheme = {
+
         ...baseTheme,
 
         colors: {
@@ -162,7 +195,32 @@ export default function AppNavigator() {
             border: palette.border,
             notification: palette.primary
         }
+
     };
+
+    // Ожидание восстановления сессии
+
+    if (!hasHydrated) {
+
+        return (
+
+            <View style={[
+                styles.loadingContainer,
+                {
+                    backgroundColor: palette.background
+                }
+            ]}>
+
+                <ActivityIndicator
+                    size="large"
+                    color={palette.primary}
+                />
+
+            </View>
+
+        );
+
+    }
 
     return (
 
@@ -172,87 +230,102 @@ export default function AppNavigator() {
 
                 <NotificationProvider>
 
-                    <NavigationContainer theme={navigationTheme}>
+                    <NavigationContainer
+                        theme={navigationTheme}
+                    >
 
                         <Stack.Navigator
-                            initialRouteName="Main"
-
                             screenOptions={{
+
                                 headerShown: false,
 
                                 animation: 'fade_from_bottom',
+
                                 presentation: 'card',
+
                                 freezeOnBlur: false,
 
                                 contentStyle: {
-                                    backgroundColor: palette.background
+                                    backgroundColor:
+                                        palette.background
                                 }
+
                             }}
                         >
 
-                            {/* Основное приложение */}
+                            {isAuthenticated ? (
 
-                            <Stack.Screen
-                                name="Main"
-                                component={BottomTabs}
-                            />
+                                <>
 
-                            {/* Настройки */}
+                                    {/* Основное приложение */}
 
-                            <Stack.Screen
-                                name="Appearance"
-                                component={AppearanceScreen}
-                            />
+                                    <Stack.Screen
+                                        name="Main"
+                                        component={BottomTabs}
+                                    />
 
-                            <Stack.Screen
-                                name="Notifications"
-                                component={NotificationsScreen}
-                            />
+                                    {/* Настройки */}
 
-                            <Stack.Screen
-                                name="Widgets"
-                                component={WidgetsScreen}
-                            />
+                                    <Stack.Screen
+                                        name="Appearance"
+                                        component={AppearanceScreen}
+                                    />
 
-                            {/* Профиль и авторизация */}
+                                    <Stack.Screen
+                                        name="Notifications"
+                                        component={NotificationsScreen}
+                                    />
 
-                            <Stack.Screen
-                                name="Profile"
-                                component={ProfileScreen}
-                            />
+                                    <Stack.Screen
+                                        name="Widgets"
+                                        component={WidgetsScreen}
+                                    />
 
-                            <Stack.Screen
-                                name="Login"
-                                component={LoginScreen}
-                            />
+                                    {/* Профиль */}
 
-                            <Stack.Screen
-                                name="Register"
-                                component={RegisterScreen}
-                            />
+                                    <Stack.Screen
+                                        name="Profile"
+                                        component={ProfileScreen}
+                                    />
 
-                            <Stack.Screen
-                                name="ForgotPassword"
-                                component={ForgotPasswordScreen}
-                            />
+                                    {/* Тестирование компонентов */}
 
-                            <Stack.Screen
-                                name="ResetPassword"
-                                component={ResetPasswordScreen}
-                            />
+                                    <Stack.Screen
+                                        name="InputTest"
+                                        component={ComponentTestScreen}
+                                    />
 
-                            {/* Временные экраны тестирования */}
+                                </>
 
-                            <Stack.Screen
-                                name="InputTest"
-                                component={ComponentTestScreen}
-                            />
+                            ) : (
 
-                             <Stack.Screen
-                                name="ContentStoreTest"
-                                component={ContentStoreTestScreen}
-                            />
-                            
+                                <>
+
+                                    {/* Авторизация */}
+
+                                    <Stack.Screen
+                                        name="Login"
+                                        component={LoginScreen}
+                                    />
+
+                                    <Stack.Screen
+                                        name="Register"
+                                        component={RegisterScreen}
+                                    />
+
+                                    <Stack.Screen
+                                        name="ForgotPassword"
+                                        component={ForgotPasswordScreen}
+                                    />
+
+                                    <Stack.Screen
+                                        name="ResetPassword"
+                                        component={ResetPasswordScreen}
+                                    />
+
+                                </>
+
+                            )}
 
                         </Stack.Navigator>
 
@@ -265,9 +338,16 @@ export default function AppNavigator() {
         </FavoritesProvider>
 
     );
+
 }
 
 const styles = StyleSheet.create({
+
+    loadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center'
+    },
 
     iconContainer: {
         width: 56,

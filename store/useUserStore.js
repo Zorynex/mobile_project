@@ -7,23 +7,327 @@ import {
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import * as SecureStore from 'expo-secure-store';
+
+// Настройки API
+
+const API_URL =
+    'https://mindflow-api-ayv3.onrender.com/api';
+
+const SESSION_KEY = 'mindflow-auth-session';
+
+// Выполнение запросов к серверу
+
+async function apiRequest(
+    path,
+    {
+        method = 'GET',
+        body,
+        token
+    } = {}
+) {
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => {
+        controller.abort();
+    }, 90000);
+
+    try {
+
+        const response = await fetch(
+            `${API_URL}${path}`,
+            {
+                method,
+
+                headers: {
+                    Accept: 'application/json',
+
+                    ...(body !== undefined && {
+                        'Content-Type': 'application/json'
+                    }),
+
+                    ...(token && {
+                        Authorization: `Bearer ${token}`
+                    })
+                },
+
+                ...(body !== undefined && {
+                    body: JSON.stringify(body)
+                }),
+
+                signal: controller.signal
+            }
+        );
+
+        const data = await response.json().catch(() => null);
+
+        if (!response.ok) {
+
+            const error = new Error(
+                data?.message || `Ошибка HTTP: ${response.status}`
+            );
+
+            error.status = response.status;
+
+            throw error;
+
+        }
+
+        if (!data) {
+            throw new Error('Некорректный ответ сервера');
+        }
+
+        return data;
+
+    } catch (error) {
+
+        if (
+            error.name === 'AbortError' ||
+            error instanceof TypeError
+        ) {
+
+            throw new Error(
+                'Не удалось подключиться к серверу. Проверьте интернет.'
+            );
+
+        }
+
+        throw error;
+
+    } finally {
+
+        clearTimeout(timeout);
+
+    }
+
+}
+
+// Чтение срока действия ранее полученного JWT
+// Подлинность токена всегда проверяет сервер
+
+function getTokenExpiration(token) {
+
+    try {
+
+        const payload = token.split('.')[1];
+
+        const alphabet =
+            'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+        const source = payload
+            .replace(/-/g, '+')
+            .replace(/_/g, '/')
+            .replace(/=/g, '');
+
+        let buffer = 0;
+        let bits = 0;
+        let decoded = '';
+
+        for (const char of source) {
+
+            const value = alphabet.indexOf(char);
+
+            if (value === -1) return 0;
+
+            buffer = (buffer << 6) | value;
+
+            bits += 6;
+
+            if (bits >= 8) {
+
+                bits -= 8;
+
+                decoded += String.fromCharCode(
+                    (buffer >> bits) & 255
+                );
+
+            }
+
+        }
+
+        const claims = JSON.parse(decoded);
+
+        return Number.isFinite(claims.exp)
+            ? claims.exp * 1000
+            : 0;
+
+    } catch {
+
+        return 0;
+
+    }
+
+}
+
+// Проверка данных пользователя
+
+function isValidUser(user) {
+
+    return Boolean(
+        user &&
+        typeof user.id === 'string' &&
+        typeof user.name === 'string' &&
+        typeof user.login === 'string'
+    );
+
+}
+
+// Объединение профиля с локальной статистикой
+
+function buildUser(user, localDataByUser) {
+
+    const localData = localDataByUser[user.id] || {};
+
+    return {
+        id: user.id,
+        name: user.name,
+        login: user.login,
+        createdAt: user.createdAt,
+
+        interests: localData.interests || [],
+
+        statistics: {
+            viewedQuotes: 0,
+            viewedAffirmations: 0,
+            ...localData.statistics
+        }
+    };
+
+}
+
+// Сохранение полученной сессии
+
+async function saveSession(data, set, get) {
+
+    if (
+        !isValidUser(data.user) ||
+        typeof data.token !== 'string'
+    ) {
+
+        throw new Error(
+            'Сервер вернул некорректные данные авторизации'
+        );
+
+    }
+
+    const expiresAt = getTokenExpiration(data.token);
+
+    if (expiresAt <= Date.now()) {
+        throw new Error('Получена недействительная сессия');
+    }
+
+    const session = {
+        token: data.token,
+        user: data.user,
+        expiresAt
+    };
+
+    await SecureStore.setItemAsync(
+        SESSION_KEY,
+        JSON.stringify(session)
+    );
+
+    const user = buildUser(
+        data.user,
+        get().localDataByUser
+    );
+
+    set({
+        users: [user],
+        currentUserId: user.id,
+        token: data.token,
+        expiresAt,
+        sessionStatus: 'online',
+        authError: null
+    });
+
+    return user;
+
+}
+
+// Общая обработка операций авторизации
+
+async function runAuthAction(set, get, action) {
+
+    if (!get().hasHydrated) {
+
+        return {
+            success: false,
+            message: 'Дождитесь загрузки данных.'
+        };
+
+    }
+
+    if (get().authLoading) {
+
+        return {
+            success: false,
+            message: 'Дождитесь окончания операции.'
+        };
+
+    }
+
+    set({
+        authLoading: true,
+        authError: null
+    });
+
+    try {
+
+        return await action();
+
+    } catch (error) {
+
+        const message = error.message ||
+            'Не удалось выполнить операцию';
+
+        set({ authError: message });
+
+        return {
+            success: false,
+            message
+        };
+
+    } finally {
+
+        set({ authLoading: false });
+
+    }
+
+}
+
 export const useUserStore = create(
 
     persist(
 
         (set, get) => ({
 
-            // Зарегистрированные пользователи
+            // Активный пользователь
 
             users: [],
 
-            // ID текущего пользователя
-
             currentUserId: null,
 
-            // Состояние восстановления данных
+            // Данные сессии
+
+            token: null,
+
+            expiresAt: null,
+
+            sessionStatus: 'checking',
+
+            // Локальные данные профиля
+
+            localDataByUser: {},
+
+            // Состояния авторизации
 
             hasHydrated: false,
+
+            authLoading: false,
+
+            authError: null,
 
             setHasHydrated: (value) => {
 
@@ -31,129 +335,306 @@ export const useUserStore = create(
 
             },
 
-            // Регистрация пользователя
+            // Восстановление сессии
 
-            registerUser: (name, login) => {
+            restoreSession: async () => {
 
-                if (!get().hasHydrated) {
+                try {
 
-                    return {
-                        success: false,
-                        message: 'Дождитесь загрузки данных.'
-                    };
+                    const saved = await SecureStore.getItemAsync(
+                        SESSION_KEY
+                    );
+
+                    if (!saved) {
+
+                        set({
+                            sessionStatus: 'signedOut'
+                        });
+
+                        return;
+
+                    }
+
+                    const session = JSON.parse(saved);
+
+                    const expiresAt = getTokenExpiration(
+                        session.token
+                    );
+
+                    if (
+                        !isValidUser(session.user) ||
+                        expiresAt <= Date.now()
+                    ) {
+
+                        await SecureStore.deleteItemAsync(
+                            SESSION_KEY
+                        );
+
+                        set({
+                            users: [],
+                            currentUserId: null,
+                            token: null,
+                            expiresAt: null,
+                            sessionStatus: 'signedOut'
+                        });
+
+                        return;
+
+                    }
+
+                    const user = buildUser(
+                        session.user,
+                        get().localDataByUser
+                    );
+
+                    set({
+                        users: [user],
+                        currentUserId: user.id,
+                        token: session.token,
+                        expiresAt,
+                        sessionStatus: 'cached'
+                    });
+
+                } catch (error) {
+
+                    set({
+                        users: [],
+                        currentUserId: null,
+                        token: null,
+                        expiresAt: null,
+                        sessionStatus: 'signedOut',
+                        authError: 'Не удалось восстановить сессию.'
+                    });
+
+                } finally {
+
+                    set({ hasHydrated: true });
 
                 }
 
-                const normalizedLogin =
-                    login.trim().toLowerCase();
+                // Проверяем сессию на сервере в фоне
 
-                const exists = get().users.some(
-                    user =>
-                        user.login.toLowerCase() ===
-                        normalizedLogin
-                );
-
-                if (exists) {
-
-                    return {
-                        success: false,
-                        message: 'Этот логин уже занят.'
-                    };
-
+                if (get().token) {
+                    get().refreshSession();
                 }
-
-                if (!name.trim() || !normalizedLogin) {
-
-                    return {
-                        success: false,
-                        message: 'Заполните все поля.'
-                    };
-
-                }
-
-                const newUser = {
-
-                    id: `user-${Date.now()}-${Math.random()
-                        .toString(36)
-                        .slice(2, 8)}`,
-
-                    name: name.trim(),
-
-                    login: login.trim(),
-
-                    interests: [],
-
-                    statistics: {
-
-                        viewedQuotes: 0,
-
-                        viewedAffirmations: 0
-
-                    },
-
-                    createdAt: new Date().toISOString()
-
-                };
-
-                set(state => ({
-
-                    users: [
-                        ...state.users,
-                        newUser
-                    ]
-
-                }));
-
-                return {
-                    success: true,
-                    user: newUser
-                };
 
             },
 
-            // Демонстрационный вход
+            // Проверка сохранённой сессии
 
-            loginUser: (login) => {
+            refreshSession: async () => {
 
-                if (!get().hasHydrated) {
+                const token = get().token;
 
-                    return {
-                        success: false,
-                        message: 'Дождитесь загрузки данных.'
-                    };
+                if (!token) return;
+
+                try {
+
+                    const data = await apiRequest(
+                        '/auth/me',
+                        { token }
+                    );
+
+                    if (get().token !== token) return;
+
+                    if (
+                        !isValidUser(data.user) ||
+                        data.user.id !== get().currentUserId
+                    ) {
+
+                        throw new Error(
+                            'Некорректные данные профиля'
+                        );
+
+                    }
+
+                    const user = buildUser(
+                        data.user,
+                        get().localDataByUser
+                    );
+
+                    set({
+                        users: [user],
+                        sessionStatus: 'online',
+                        authError: null
+                    });
+
+                } catch (error) {
+
+                    if (get().token !== token) return;
+
+                    // Сервер отклонил сессию
+
+                    if (error.status === 401) {
+
+                        try {
+
+                            await SecureStore.deleteItemAsync(
+                                SESSION_KEY
+                            );
+
+                        } catch {
+
+                            // Даже при ошибке хранилища
+                            // закрываем текущую сессию
+
+                        }
+
+                        if (get().token !== token) return;
+
+                        set({
+                            users: [],
+                            currentUserId: null,
+                            token: null,
+                            expiresAt: null,
+                            sessionStatus: 'signedOut',
+                            authError: 'Сессия истекла. Войдите снова.'
+                        });
+
+                    } else {
+
+                        // При недоступности API используем кеш
+
+                        set({
+                            sessionStatus: 'unavailable'
+                        });
+
+                    }
 
                 }
 
-                const normalizedLogin =
-                    login.trim().toLowerCase();
+            },
 
-                const user = get().users.find(
-                    item =>
-                        item.login.toLowerCase() ===
-                        normalizedLogin
+            // Регистрация пользователя
+
+            registerUser: (
+                name,
+                login,
+                password,
+                recoveryWord
+            ) => runAuthAction(set, get, async () => {
+
+                const data = await apiRequest(
+                    '/auth/register',
+                    {
+                        method: 'POST',
+
+                        body: {
+                            name,
+                            login,
+                            password,
+                            recoveryWord
+                        }
+                    }
                 );
 
-                if (!user) {
-
-                    return {
-                        success: false,
-                        message: 'Пользователь не найден.'
-                    };
-
-                }
-
-                set({
-
-                    currentUserId: user.id
-
-                });
+                const user = await saveSession(
+                    data,
+                    set,
+                    get
+                );
 
                 return {
                     success: true,
                     user
                 };
 
-            },
+            }),
+
+            // Вход пользователя
+
+            loginUser: (
+                login,
+                password
+            ) => runAuthAction(set, get, async () => {
+
+                const data = await apiRequest(
+                    '/auth/login',
+                    {
+                        method: 'POST',
+
+                        body: {
+                            login,
+                            password
+                        }
+                    }
+                );
+
+                const user = await saveSession(
+                    data,
+                    set,
+                    get
+                );
+
+                return {
+                    success: true,
+                    user
+                };
+
+            }),
+
+            // Проверка кодовой фразы
+
+            recoverPassword: (
+                login,
+                recoveryWord
+            ) => runAuthAction(set, get, async () => {
+
+                const data = await apiRequest(
+                    '/auth/recovery',
+                    {
+                        method: 'POST',
+
+                        body: {
+                            login,
+                            recoveryWord
+                        }
+                    }
+                );
+
+                if (
+                    typeof data.resetToken !== 'string' ||
+                    !data.resetToken
+                ) {
+
+                    throw new Error(
+                        'Не получен токен восстановления'
+                    );
+
+                }
+
+                return {
+                    success: true,
+                    resetToken: data.resetToken
+                };
+
+            }),
+
+            // Установка нового пароля
+
+            resetPassword: (
+                resetToken,
+                newPassword
+            ) => runAuthAction(set, get, async () => {
+
+                const data = await apiRequest(
+                    '/auth/reset-password',
+                    {
+                        method: 'POST',
+
+                        body: {
+                            resetToken,
+                            newPassword
+                        }
+                    }
+                );
+
+                return {
+                    success: true,
+                    message: data.message
+                };
+
+            }),
 
             // Получение текущего пользователя
 
@@ -170,13 +651,14 @@ export const useUserStore = create(
 
             },
 
-            // Обновление профиля
+            // Предварительное обновление профиля
+            // Серверное редактирование подключим отдельно
 
             updateProfile: (changes) => {
 
-                const currentUser = get().getCurrentUser();
+                const user = get().getCurrentUser();
 
-                if (!currentUser) {
+                if (!user) {
 
                     return {
                         success: false,
@@ -185,62 +667,45 @@ export const useUserStore = create(
 
                 }
 
-                const name =
-                    (changes.name ?? currentUser.name).trim();
-
-                const login =
-                    (changes.login ?? currentUser.login).trim();
-
-                if (!name || !login) {
+                if (
+                    (
+                        changes.name !== undefined &&
+                        changes.name.trim() !== user.name
+                    ) ||
+                    (
+                        changes.login !== undefined &&
+                        changes.login.trim() !== user.login
+                    )
+                ) {
 
                     return {
                         success: false,
-                        message: 'Имя и логин не могут быть пустыми.'
+                        message: 'Серверное редактирование профиля ещё не подключено.'
                     };
 
                 }
 
-                const loginExists = get().users.some(
-                    user =>
+                const updatedUser = {
+                    ...user,
 
-                        user.id !== currentUser.id &&
-
-                        user.login.toLowerCase() ===
-                        login.toLowerCase()
-                );
-
-                if (loginExists) {
-
-                    return {
-                        success: false,
-                        message: 'Этот логин уже занят.'
-                    };
-
-                }
+                    interests: changes.interests ??
+                        user.interests
+                };
 
                 set(state => ({
 
-                    users: state.users.map(user =>
+                    users: [updatedUser],
 
-                        user.id === currentUser.id
+                    localDataByUser: {
 
-                            ? {
+                        ...state.localDataByUser,
 
-                                ...user,
+                        [user.id]: {
+                            interests: updatedUser.interests,
+                            statistics: updatedUser.statistics
+                        }
 
-                                name,
-
-                                login,
-
-                                interests:
-                                    changes.interests ??
-                                    user.interests
-
-                            }
-
-                            : user
-
-                    )
+                    }
 
                 }));
 
@@ -254,10 +719,9 @@ export const useUserStore = create(
 
             incrementActivity: (type) => {
 
-                const currentUserId =
-                    get().currentUserId;
+                const user = get().getCurrentUser();
 
-                if (!currentUserId) return;
+                if (!user) return;
 
                 if (
                     type !== 'quotes' &&
@@ -265,90 +729,103 @@ export const useUserStore = create(
                 ) return;
 
                 const field = type === 'quotes'
-
                     ? 'viewedQuotes'
-
                     : 'viewedAffirmations';
+
+                const updatedUser = {
+
+                    ...user,
+
+                    statistics: {
+                        ...user.statistics,
+
+                        [field]:
+                            (user.statistics[field] || 0) + 1
+                    }
+
+                };
 
                 set(state => ({
 
-                    users: state.users.map(user =>
+                    users: [updatedUser],
 
-                        user.id === currentUserId
+                    localDataByUser: {
 
-                            ? {
+                        ...state.localDataByUser,
 
-                                ...user,
+                        [user.id]: {
+                            interests: updatedUser.interests,
+                            statistics: updatedUser.statistics
+                        }
 
-                                statistics: {
-
-                                    ...user.statistics,
-
-                                    [field]:
-                                        user.statistics[field] + 1
-
-                                }
-
-                            }
-
-                            : user
-
-                    )
+                    }
 
                 }));
 
             },
 
-            // Выход из аккаунта
+            // Выход из аккаунта на устройстве
 
-            logout: () => {
+            logout: async () =>
+                runAuthAction(set, get, async () => {
 
-                if (!get().hasHydrated) return;
+                    await SecureStore.deleteItemAsync(
+                        SESSION_KEY
+                    );
 
-                set({
+                    set({
+                        users: [],
+                        currentUserId: null,
+                        token: null,
+                        expiresAt: null,
+                        sessionStatus: 'signedOut',
+                        authError: null
+                    });
 
-                    currentUserId: null
+                    return {
+                        success: true
+                    };
 
-                });
-
-            }
+                })
 
         }),
 
-        // Постоянное хранение
+        // Постоянное хранение локальных данных
 
         {
 
-            name: 'mindflow-user-storage',
+            name: 'mindflow-user-server-storage',
 
             storage: createJSONStorage(
                 () => AsyncStorage
             ),
 
+            // Токен и активная сессия
+            // не сохраняются в AsyncStorage
+
             partialize: (state) => ({
 
-                users: state.users,
-
-                currentUserId: state.currentUserId
+                localDataByUser: state.localDataByUser
 
             }),
 
-            onRehydrateStorage: () => (state, error) => {
+            // Восстановление при запуске
 
-                if (error) {
+            onRehydrateStorage: (initialState) =>
+                (state, error) => {
 
-                    console.log(
-                        'Ошибка восстановления пользователей:',
-                        error
-                    );
+                    if (error) {
 
-                    return;
+                        console.log(
+                            'Ошибка восстановления профиля:',
+                            error
+                        );
+
+                    }
+
+                    (state || initialState).restoreSession();
 
                 }
-
-                state?.setHasHydrated(true);
-
-            }
 
         }
 

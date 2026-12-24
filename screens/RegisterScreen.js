@@ -8,6 +8,7 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
+    Keyboard,
     Alert
 } from 'react-native';
 
@@ -31,6 +32,10 @@ export default function RegisterScreen({ navigation }) {
         state => state.hasHydrated
     );
 
+    const authLoading = useUserStore(
+        state => state.authLoading
+    );
+
     const [name, setName] = useState('');
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
@@ -39,11 +44,18 @@ export default function RegisterScreen({ navigation }) {
 
     // Обработка регистрации
 
-    function handleRegister() {
+    async function handleRegister() {
+
+        if (!hasHydrated || authLoading) {
+            return;
+        }
+
+        const cleanName = name.trim();
+        const cleanLogin = login.trim();
 
         if (
-            !name.trim() ||
-            !login.trim() ||
+            !cleanName ||
+            !cleanLogin ||
             !password ||
             !confirmPassword ||
             !secretWord.trim()
@@ -55,7 +67,39 @@ export default function RegisterScreen({ navigation }) {
             );
 
             return;
+        }
 
+        if (cleanName.length > 100) {
+
+            Alert.alert(
+                'Ошибка',
+                'Имя не должно превышать 100 символов.'
+            );
+
+            return;
+        }
+
+        if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(cleanLogin)) {
+
+            Alert.alert(
+                'Ошибка',
+                'Логин должен содержать от 3 до 50 символов. Допускаются латинские буквы, цифры, точка, дефис и нижнее подчёркивание.'
+            );
+
+            return;
+        }
+
+        if (
+            password.trim().length < 15 ||
+            password.length > 128
+        ) {
+
+            Alert.alert(
+                'Ошибка',
+                'Пароль должен содержать от 15 до 128 символов.'
+            );
+
+            return;
         }
 
         if (password !== confirmPassword) {
@@ -66,60 +110,62 @@ export default function RegisterScreen({ navigation }) {
             );
 
             return;
-
         }
 
-        if (password.length < 6) {
+        if (
+            secretWord.trim().length < 15 ||
+            secretWord.length > 128
+        ) {
 
             Alert.alert(
                 'Ошибка',
-                'Пароль должен содержать минимум 6 символов.'
+                'Кодовая фраза должна содержать от 15 до 128 символов.'
             );
 
             return;
-
         }
 
-        // Создание локального профиля через Zustand
+        if (password === secretWord) {
 
-        const result = registerUser(
-            name,
-            login
+            Alert.alert(
+                'Ошибка',
+                'Пароль и кодовая фраза не должны совпадать.'
+            );
+
+            return;
+        }
+
+        Keyboard.dismiss();
+
+        // Регистрация через сервер
+
+        const result = await registerUser(
+            cleanName,
+            cleanLogin,
+            password,
+            secretWord
         );
 
         if (!result.success) {
 
             Alert.alert(
-                'Ошибка',
-                result.message
+                'Ошибка регистрации',
+                result.message || 'Не удалось создать аккаунт.'
             );
 
             return;
-
         }
 
-        // Очищаем тестовые учётные данные
+        // Очистка полей
 
+        setName('');
+        setLogin('');
         setPassword('');
         setConfirmPassword('');
         setSecretWord('');
 
-        Alert.alert(
-            'Регистрация',
-            'Локальный профиль успешно создан!',
-            [
-                {
-                    text: 'Продолжить',
-
-                    onPress: () => navigation.navigate(
-                        'Login',
-                        {
-                            login: result.user.login
-                        }
-                    )
-                }
-            ]
-        );
+        // Переход выполняется автоматически
+        // через AppNavigator
 
     }
 
@@ -149,13 +195,16 @@ export default function RegisterScreen({ navigation }) {
                 <TouchableOpacity
                     style={styles.backButton}
                     onPress={() => navigation.goBack()}
+                    disabled={authLoading}
                 >
 
                     <Text style={[
                         styles.backText,
                         { color: palette.primary }
                     ]}>
+
                         ‹ Назад
+
                     </Text>
 
                 </TouchableOpacity>
@@ -170,7 +219,9 @@ export default function RegisterScreen({ navigation }) {
                         styles.slogan,
                         { color: palette.secondary }
                     ]}>
+
                         Вдохновение в каждом дне
+
                     </Text>
 
                 </View>
@@ -181,14 +232,18 @@ export default function RegisterScreen({ navigation }) {
                     styles.title,
                     { color: palette.text }
                 ]}>
+
                     Создать аккаунт
+
                 </Text>
 
                 <Text style={[
                     styles.subtitle,
                     { color: palette.secondary }
                 ]}>
+
                     Начните вдохновлять себя.
+
                 </Text>
 
                 {/* Форма регистрации */}
@@ -234,10 +289,11 @@ export default function RegisterScreen({ navigation }) {
                     />
 
                     <AppInput
-                        label="Кодовое слово"
-                        placeholder="Придумайте кодовое слово"
+                        label="Кодовая фраза"
+                        placeholder="Придумайте кодовую фразу"
                         value={secretWord}
                         onChangeText={setSecretWord}
+                        secure
                         autoCapitalize="none"
                         autoCorrect={false}
                     />
@@ -246,9 +302,11 @@ export default function RegisterScreen({ navigation }) {
                         styles.hint,
                         { color: palette.secondary }
                     ]}>
-                        Демонстрационный режим: пароль и кодовое
-                        слово пока не сохраняются.
-                        Используйте тестовые данные.
+
+                        Пароль и кодовая фраза — минимум 15 символов.
+                        Запомните кодовую фразу: она понадобится
+                        для восстановления доступа к аккаунту.
+
                     </Text>
 
                 </View>
@@ -258,11 +316,15 @@ export default function RegisterScreen({ navigation }) {
                 <View style={styles.bottomContainer}>
 
                     <AppButton
-                        title="Зарегистрироваться"
+                        title={
+                            authLoading
+                                ? 'Регистрация...'
+                                : 'Зарегистрироваться'
+                        }
                         variant="primary"
                         size="md"
                         onPress={handleRegister}
-                        disabled={!hasHydrated}
+                        disabled={!hasHydrated || authLoading}
                         style={styles.registerButton}
                     />
 
@@ -270,11 +332,14 @@ export default function RegisterScreen({ navigation }) {
                         styles.accountText,
                         { color: palette.secondary }
                     ]}>
+
                         Уже есть аккаунт?
+
                     </Text>
 
                     <TouchableOpacity
                         style={styles.loginButton}
+                        disabled={authLoading}
                         onPress={() =>
                             navigation.navigate('Login')
                         }
@@ -284,7 +349,9 @@ export default function RegisterScreen({ navigation }) {
                             styles.loginText,
                             { color: palette.primary }
                         ]}>
+
                             Войти
+
                         </Text>
 
                     </TouchableOpacity>
