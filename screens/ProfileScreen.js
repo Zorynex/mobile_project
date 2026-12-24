@@ -1,4 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, {
+    useState,
+    useEffect,
+    useCallback
+} from 'react';
 
 import {
     View,
@@ -8,9 +12,15 @@ import {
     ScrollView,
     KeyboardAvoidingView,
     Platform,
+    Keyboard,
     Alert,
     ActivityIndicator
 } from 'react-native';
+
+import {
+    useFocusEffect,
+    usePreventRemove
+} from '@react-navigation/native';
 
 import AppInput from '../components/ui/AppInput';
 import AppButton from '../components/ui/AppButton';
@@ -18,21 +28,80 @@ import AppButton from '../components/ui/AppButton';
 import { useAppTheme } from '../store/ThemeContext';
 import { useUserStore } from '../store/useUserStore';
 
+// Доступные категории интересов
+
 const interestOptions = [
-    'Мотивация',
-    'Саморазвитие',
-    'Осознанность',
-    'Отношения'
+
+    {
+        id: 'motivation',
+        title: 'Мотивация'
+    },
+
+    {
+        id: 'development',
+        title: 'Саморазвитие'
+    },
+
+    {
+        id: 'confidence',
+        title: 'Уверенность'
+    },
+
+    {
+        id: 'calm',
+        title: 'Спокойствие'
+    },
+
+    {
+        id: 'selflove',
+        title: 'Любовь к себе'
+    },
+
+    {
+        id: 'success',
+        title: 'Успех'
+    },
+
+    {
+        id: 'happiness',
+        title: 'Счастье'
+    },
+
+    {
+        id: 'relationships',
+        title: 'Отношения'
+    }
+
 ];
+
+// Подготовка списка интересов для сравнения
+
+function normalizeInterests(interests = []) {
+
+    return [...new Set(interests)]
+
+        .filter(id =>
+
+            interestOptions.some(
+                item => item.id === id
+            )
+
+        )
+
+        .sort();
+
+}
 
 export default function ProfileScreen({ navigation }) {
 
     const { palette } = useAppTheme();
 
     const currentUser = useUserStore(state =>
+
         state.users.find(
             user => user.id === state.currentUserId
         ) || null
+
     );
 
     const hasHydrated = useUserStore(
@@ -43,6 +112,14 @@ export default function ProfileScreen({ navigation }) {
         state => state.authLoading
     );
 
+    const profileLoading = useUserStore(
+        state => state.profileLoading
+    );
+
+    const refreshSession = useUserStore(
+        state => state.refreshSession
+    );
+
     const updateProfile = useUserStore(
         state => state.updateProfile
     );
@@ -51,75 +128,313 @@ export default function ProfileScreen({ navigation }) {
         state => state.logout
     );
 
-    const [interests, setInterests] = useState(
+    // Сохранённые данные
+
+    const savedName = currentUser?.name || '';
+
+    const savedLogin = currentUser?.login || '';
+
+    const savedInterests = normalizeInterests(
         currentUser?.interests || []
     );
 
-    // Данные серверного пользователя
+    const savedInterestsKey =
+        JSON.stringify(savedInterests);
 
-    const name = currentUser?.name || '';
-    const login = currentUser?.login || '';
+    // Редактируемые данные
 
-    // Загрузка интересов пользователя
+    const [name, setName] = useState(savedName);
+
+    const [login, setLogin] = useState(savedLogin);
+
+    const [interests, setInterests] = useState(
+        savedInterests
+    );
+
+    const [saving, setSaving] = useState(false);
+
+    const [loggingOut, setLoggingOut] = useState(false);
+
+    const editingDisabled =
+
+        authLoading ||
+
+        profileLoading ||
+
+        saving ||
+
+        loggingOut;
+
+    // Проверка наличия изменений
+
+    const nameChanged = name.trim() !== savedName;
+
+    const loginChanged = login.trim() !== savedLogin;
+
+    const interestsChanged =
+
+        JSON.stringify(
+            normalizeInterests(interests)
+        ) !== savedInterestsKey;
+
+    const hasChanges =
+
+        nameChanged ||
+
+        loginChanged ||
+
+        interestsChanged;
+
+    // Обновление профиля при открытии
+
+    useFocusEffect(
+
+        useCallback(() => {
+
+            void refreshSession();
+
+        }, [refreshSession])
+
+    );
+
+    // Загрузка сохранённых данных
 
     useEffect(() => {
 
+        setName(savedName);
+
+        setLogin(savedLogin);
+
         setInterests(
-            currentUser?.interests || []
+            JSON.parse(savedInterestsKey)
         );
 
-    }, [currentUser?.id, currentUser?.interests]);
+    }, [
+
+        currentUser?.id,
+
+        savedName,
+
+        savedLogin,
+
+        savedInterestsKey
+
+    ]);
+
+    // Предупреждение при выходе без сохранения
+
+    usePreventRemove(
+
+        Boolean(
+            currentUser &&
+            !loggingOut &&
+            (hasChanges || saving)
+        ),
+
+        ({ data }) => {
+
+            if (saving || authLoading) {
+
+                Alert.alert(
+                    'Сохранение',
+                    'Дождитесь окончания операции.'
+                );
+
+                return;
+
+            }
+
+            Alert.alert(
+
+                'Несохранённые изменения',
+
+                'Вы не сохранили изменения профиля. Выйти без сохранения?',
+
+                [
+
+                    {
+                        text: 'Остаться',
+                        style: 'cancel'
+                    },
+
+                    {
+                        text: 'Выйти',
+                        style: 'destructive',
+
+                        onPress: () =>
+
+                            navigation.dispatch(data.action)
+
+                    }
+
+                ]
+
+            );
+
+        }
+
+    );
 
     // Переключение интересов
 
-    function toggleInterest(item) {
+    function toggleInterest(id) {
 
-        if (authLoading) {
+        if (editingDisabled) {
             return;
         }
 
         setInterests(previous => {
 
-            if (previous.includes(item)) {
+            if (previous.includes(id)) {
 
                 return previous.filter(
-                    interest => interest !== item
+                    interest => interest !== id
                 );
 
             }
 
-            return [...previous, item];
+            return [
+                ...previous,
+                id
+            ];
 
         });
 
     }
 
-    // Сохранение интересов
+    // Сохранение изменений
 
-    function handleSave() {
+    async function handleSave() {
 
-        if (!currentUser || authLoading) {
+        if (
+
+            !currentUser ||
+
+            editingDisabled ||
+
+            !hasChanges
+
+        ) {
+
             return;
+
         }
 
-        const result = updateProfile({
-            interests
-        });
+        const cleanName = name.trim();
 
-        if (!result.success) {
+        const cleanLogin = login.trim();
+
+        // Проверка имени
+
+        if (
+            !cleanName ||
+            cleanName.length > 100
+        ) {
 
             Alert.alert(
+
                 'Ошибка',
-                result.message || 'Не удалось сохранить изменения.'
+
+                'Введите корректное имя.'
+
             );
 
             return;
+
         }
 
-        Alert.alert(
-            'Готово!',
-            'Ваши интересы сохранены на устройстве.'
-        );
+        // Проверка логина
+
+        if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(cleanLogin)) {
+
+            Alert.alert(
+
+                'Ошибка',
+
+                'Логин должен содержать от 3 до 50 символов. Допускаются латинские буквы, цифры, точка, дефис и нижнее подчёркивание.'
+
+            );
+
+            return;
+
+        }
+
+        Keyboard.dismiss();
+
+        setSaving(true);
+
+        try {
+
+            // Отправляем только изменённые данные
+
+            const changes = {};
+
+            if (nameChanged) {
+
+                changes.name = cleanName;
+
+            }
+
+            if (loginChanged) {
+
+                changes.login = cleanLogin;
+
+            }
+
+            if (interestsChanged) {
+
+                changes.interests =
+                    normalizeInterests(interests);
+
+            }
+
+            const result = await updateProfile(changes);
+
+            if (!result.success) {
+
+                Alert.alert(
+
+                    'Ошибка',
+
+                    result.message ||
+                        'Не удалось сохранить изменения.'
+
+                );
+
+                return;
+
+            }
+
+            // Обновляем поля данными с сервера
+
+            if (result.user) {
+
+                setName(result.user.name);
+
+                setLogin(result.user.login);
+
+                setInterests(
+                    normalizeInterests(
+                        result.user.interests || []
+                    )
+                );
+
+            }
+
+            Alert.alert(
+
+                'Готово!',
+
+                result.message ||
+                    'Изменения профиля сохранены.'
+
+            );
+
+        } finally {
+
+            setSaving(false);
+
+        }
 
     }
 
@@ -127,62 +442,92 @@ export default function ProfileScreen({ navigation }) {
 
     function handleLogout() {
 
-        if (authLoading) {
+        if (authLoading || saving || loggingOut) {
+
             return;
+
         }
 
         Alert.alert(
+
             'Выход из аккаунта',
-            'Вы действительно хотите выйти?',
+
+            hasChanges
+
+                ? 'У вас есть несохранённые изменения. Выйти из аккаунта без сохранения?'
+
+                : 'Вы действительно хотите выйти?',
+
             [
+
                 {
                     text: 'Отмена',
                     style: 'cancel'
                 },
+
                 {
                     text: 'Выйти',
                     style: 'destructive',
 
                     onPress: async () => {
 
-                        const result = await logout();
+                        setLoggingOut(true);
 
-                        if (result?.success === false) {
+                        try {
 
-                            Alert.alert(
-                                'Ошибка',
-                                result.message ||
-                                'Не удалось выйти из аккаунта.'
-                            );
+                            const result = await logout();
+
+                            if (result?.success === false) {
+
+                                Alert.alert(
+
+                                    'Ошибка',
+
+                                    result.message ||
+                                        'Не удалось выйти из аккаунта.'
+
+                                );
+
+                            }
+
+                        } finally {
+
+                            setLoggingOut(false);
 
                         }
 
-                        // Переход на Login выполняется
-                        // автоматически через AppNavigator
-
                     }
+
                 }
+
             ]
+
         );
 
     }
 
-    // Ожидание загрузки пользователя
+    // Ожидание восстановления пользователя
 
     if (!hasHydrated || !currentUser) {
 
         return (
 
             <View style={[
+
                 styles.loadingContainer,
+
                 {
                     backgroundColor: palette.background
                 }
+
             ]}>
 
                 <ActivityIndicator
+
                     size="large"
+
                     color={palette.primary}
+
                 />
 
             </View>
@@ -194,41 +539,58 @@ export default function ProfileScreen({ navigation }) {
     // Первая буква имени для аватара
 
     const avatarLetter = name.trim()
+
         ? name.trim().charAt(0).toUpperCase()
+
         : 'A';
 
     return (
 
         <KeyboardAvoidingView
+
             style={[
                 styles.container,
                 { backgroundColor: palette.background }
             ]}
+
             behavior={
                 Platform.OS === 'ios'
                     ? 'padding'
                     : 'height'
             }
+
         >
 
             <ScrollView
+
                 style={styles.scrollView}
+
                 contentContainerStyle={styles.content}
+
                 showsVerticalScrollIndicator={false}
+
                 keyboardShouldPersistTaps="handled"
+
             >
 
                 {/* Кнопка назад */}
 
                 <TouchableOpacity
+
                     style={styles.backButton}
-                    disabled={authLoading}
+
+                    disabled={saving || loggingOut}
+
                     onPress={() => navigation.goBack()}
+
                 >
 
                     <Text style={[
+
                         styles.backText,
+
                         { color: palette.primary }
+
                     ]}>
 
                         ‹ Назад
@@ -240,8 +602,11 @@ export default function ProfileScreen({ navigation }) {
                 {/* Заголовок */}
 
                 <Text style={[
+
                     styles.title,
+
                     { color: palette.text }
+
                 ]}>
 
                     Профиль
@@ -253,13 +618,19 @@ export default function ProfileScreen({ navigation }) {
                 <View style={styles.profileHeader}>
 
                     <View style={[
+
                         styles.avatar,
+
                         { backgroundColor: palette.soft }
+
                     ]}>
 
                         <Text style={[
+
                             styles.avatarLetter,
+
                             { color: palette.primary }
+
                         ]}>
 
                             {avatarLetter}
@@ -269,8 +640,11 @@ export default function ProfileScreen({ navigation }) {
                     </View>
 
                     <Text style={[
+
                         styles.profileName,
+
                         { color: palette.text }
+
                     ]}>
 
                         {name || 'Пользователь'}
@@ -278,8 +652,11 @@ export default function ProfileScreen({ navigation }) {
                     </Text>
 
                     <Text style={[
+
                         styles.profileLogin,
+
                         { color: palette.secondary }
+
                     ]}>
 
                         @{login}
@@ -293,8 +670,11 @@ export default function ProfileScreen({ navigation }) {
                 <View style={styles.section}>
 
                     <Text style={[
+
                         styles.sectionTitle,
+
                         { color: palette.text }
+
                     ]}>
 
                         Личные данные
@@ -304,28 +684,58 @@ export default function ProfileScreen({ navigation }) {
                     <View style={styles.inputGroup}>
 
                         <AppInput
+
                             label="Имя"
+
+                            placeholder="Введите имя"
+
                             value={name}
-                            editable={false}
+
+                            onChangeText={setName}
+
+                            editable={!editingDisabled}
+
+                            autoCapitalize="none"
+
+                            autoCorrect={false}
+
                         />
 
                         <AppInput
+
                             label="Логин"
+
+                            placeholder="Введите логин"
+
                             value={login}
-                            editable={false}
+
+                            onChangeText={setLogin}
+
+                            editable={!editingDisabled}
+
+                            autoCapitalize="none"
+
+                            autoCorrect={false}
+
                         />
 
                     </View>
 
-                    <Text style={[
-                        styles.hint,
-                        { color: palette.secondary }
-                    ]}>
+                    {profileLoading && (
 
-                        Редактирование личных данных
-                        пока недоступно.
+                        <Text style={[
 
-                    </Text>
+                            styles.hint,
+
+                            { color: palette.secondary }
+
+                        ]}>
+
+                            Обновление данных профиля...
+
+                        </Text>
+
+                    )}
 
                 </View>
 
@@ -334,8 +744,11 @@ export default function ProfileScreen({ navigation }) {
                 <View style={styles.interestsSection}>
 
                     <Text style={[
+
                         styles.sectionTitle,
+
                         { color: palette.text }
+
                     ]}>
 
                         Мои интересы
@@ -347,45 +760,73 @@ export default function ProfileScreen({ navigation }) {
                         {interestOptions.map(item => {
 
                             const selected =
-                                interests.includes(item);
+                                interests.includes(item.id);
 
                             return (
 
                                 <TouchableOpacity
-                                    key={item}
+
+                                    key={item.id}
+
                                     style={[
+
                                         styles.interestChip,
+
                                         {
+
                                             backgroundColor: selected
+
                                                 ? palette.soft
+
                                                 : palette.surface,
+
                                             borderColor: selected
+
                                                 ? palette.primary
+
                                                 : palette.border
+
                                         }
+
                                     ]}
+
                                     onPress={() =>
-                                        toggleInterest(item)
+                                        toggleInterest(item.id)
                                     }
-                                    disabled={authLoading}
+
+                                    disabled={editingDisabled}
+
                                     activeOpacity={0.75}
+
                                     accessibilityRole="button"
+
                                     accessibilityState={{
+
                                         selected,
-                                        disabled: authLoading
+
+                                        disabled: editingDisabled
+
                                     }}
+
                                 >
 
                                     <Text style={[
+
                                         styles.interestText,
+
                                         {
+
                                             color: selected
+
                                                 ? palette.primary
+
                                                 : palette.secondary
+
                                         }
+
                                     ]}>
 
-                                        {item}
+                                        {item.title}
 
                                     </Text>
 
@@ -404,31 +845,79 @@ export default function ProfileScreen({ navigation }) {
                 <View style={styles.bottomContainer}>
 
                     <AppButton
-                        title="Сохранить изменения"
+
+                        title={
+
+                            saving
+
+                                ? 'Сохранение...'
+
+                                : 'Сохранить изменения'
+
+                        }
+
                         variant="primary"
+
                         size="md"
+
                         onPress={handleSave}
-                        disabled={authLoading}
+
+                        disabled={
+
+                            !hasChanges ||
+
+                            editingDisabled
+
+                        }
+
                         style={styles.saveButton}
+
                     />
 
                     <TouchableOpacity
+
                         style={[
+
                             styles.logoutButton,
+
                             {
+
                                 borderColor: '#C05D7D',
-                                opacity: authLoading ? 0.6 : 1
+
+                                opacity:
+
+                                    authLoading || loggingOut
+
+                                        ? 0.6
+
+                                        : 1
+
                             }
+
                         ]}
+
                         onPress={handleLogout}
-                        disabled={authLoading}
+
+                        disabled={
+
+                            authLoading ||
+
+                            saving ||
+
+                            loggingOut
+
+                        }
+
                         activeOpacity={0.8}
+
                     >
 
                         <Text style={styles.logoutText}>
 
-                            {authLoading
+                            {loggingOut
+
                                 ? 'Выход...'
+
                                 : 'Выйти из аккаунта'}
 
                         </Text>

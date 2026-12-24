@@ -6,7 +6,6 @@ import {
 } from 'zustand/middleware';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
 import * as SecureStore from 'expo-secure-store';
 
 // Настройки API
@@ -15,6 +14,20 @@ const API_URL =
     'https://mindflow-api-ayv3.onrender.com/api';
 
 const SESSION_KEY = 'mindflow-auth-session';
+
+// Очередь операций с защищённым хранилищем
+
+let storageQueue = Promise.resolve();
+
+function sessionStorageOperation(action) {
+
+    const operation = storageQueue.then(action);
+
+    storageQueue = operation.catch(() => {});
+
+    return operation;
+
+}
 
 // Выполнение запросов к серверу
 
@@ -57,6 +70,7 @@ async function apiRequest(
                 }),
 
                 signal: controller.signal
+
             }
         );
 
@@ -75,7 +89,11 @@ async function apiRequest(
         }
 
         if (!data) {
-            throw new Error('Некорректный ответ сервера');
+
+            throw new Error(
+                'Некорректный ответ сервера'
+            );
+
         }
 
         return data;
@@ -104,7 +122,6 @@ async function apiRequest(
 }
 
 // Чтение срока действия ранее полученного JWT
-// Подлинность токена всегда проверяет сервер
 
 function getTokenExpiration(token) {
 
@@ -165,10 +182,33 @@ function getTokenExpiration(token) {
 function isValidUser(user) {
 
     return Boolean(
+
         user &&
+
         typeof user.id === 'string' &&
+
         typeof user.name === 'string' &&
+
         typeof user.login === 'string'
+
+    );
+
+}
+
+// Проверка полного профиля
+
+function isValidProfile(user) {
+
+    return (
+
+        isValidUser(user) &&
+
+        Array.isArray(user.interests) &&
+
+        user.interests.every(
+            item => typeof item === 'string'
+        )
+
     );
 
 }
@@ -180,18 +220,53 @@ function buildUser(user, localDataByUser) {
     const localData = localDataByUser[user.id] || {};
 
     return {
+
         id: user.id,
+
         name: user.name,
+
         login: user.login,
+
         createdAt: user.createdAt,
 
-        interests: localData.interests || [],
+        interests: Array.isArray(user.interests)
+
+            ? user.interests
+
+            : localData.interests || [],
 
         statistics: {
+
             viewedQuotes: 0,
+
             viewedAffirmations: 0,
+
             ...localData.statistics
+
         }
+
+    };
+
+}
+
+// Состояние после выхода
+
+function signedOutState() {
+
+    return {
+
+        users: [],
+
+        currentUserId: null,
+
+        token: null,
+
+        expiresAt: null,
+
+        profileLoading: false,
+
+        sessionStatus: 'signedOut'
+
     };
 
 }
@@ -214,18 +289,30 @@ async function saveSession(data, set, get) {
     const expiresAt = getTokenExpiration(data.token);
 
     if (expiresAt <= Date.now()) {
-        throw new Error('Получена недействительная сессия');
+
+        throw new Error(
+            'Получена недействительная сессия'
+        );
+
     }
 
     const session = {
+
         token: data.token,
+
         user: data.user,
+
         expiresAt
+
     };
 
-    await SecureStore.setItemAsync(
-        SESSION_KEY,
-        JSON.stringify(session)
+    await sessionStorageOperation(() =>
+
+        SecureStore.setItemAsync(
+            SESSION_KEY,
+            JSON.stringify(session)
+        )
+
     );
 
     const user = buildUser(
@@ -234,15 +321,133 @@ async function saveSession(data, set, get) {
     );
 
     set({
+
         users: [user],
+
         currentUserId: user.id,
+
         token: data.token,
+
         expiresAt,
+
         sessionStatus: 'online',
+
+        profileLoading: false,
+
         authError: null
+
     });
 
     return user;
+
+}
+
+// Обновление сохранённого профиля
+
+async function saveServerProfile(
+    publicUser,
+    token,
+    set,
+    get
+) {
+
+    if (
+        !isValidProfile(publicUser) ||
+        publicUser.id !== get().currentUserId ||
+        get().token !== token
+    ) {
+
+        throw new Error(
+            'Некорректные данные профиля или сессии'
+        );
+
+    }
+
+    const session = {
+
+        token,
+
+        user: publicUser,
+
+        expiresAt: get().expiresAt
+
+    };
+
+    let cacheSaved = true;
+
+    try {
+
+        await sessionStorageOperation(async () => {
+
+            if (get().token !== token) {
+                return;
+            }
+
+            await SecureStore.setItemAsync(
+                SESSION_KEY,
+                JSON.stringify(session)
+            );
+
+        });
+
+    } catch {
+
+        cacheSaved = false;
+
+        console.log(
+            'Не удалось обновить сохранённую копию профиля.'
+        );
+
+    }
+
+    if (get().token !== token) {
+
+        throw new Error(
+            'Сессия пользователя изменилась'
+        );
+
+    }
+
+    set(state => {
+
+        const user = buildUser(
+            publicUser,
+            state.localDataByUser
+        );
+
+        return {
+
+            users: [user],
+
+            sessionStatus: 'online',
+
+            authError: null,
+
+            localDataByUser: {
+
+                ...state.localDataByUser,
+
+                [user.id]: {
+
+                    interests: user.interests,
+
+                    statistics: user.statistics
+
+                }
+
+            }
+
+        };
+
+    });
+
+    return {
+
+        user: get().getCurrentUser(),
+
+        cacheSaved
+
+    };
 
 }
 
@@ -253,8 +458,11 @@ async function runAuthAction(set, get, action) {
     if (!get().hasHydrated) {
 
         return {
+
             success: false,
+
             message: 'Дождитесь загрузки данных.'
+
         };
 
     }
@@ -262,15 +470,21 @@ async function runAuthAction(set, get, action) {
     if (get().authLoading) {
 
         return {
+
             success: false,
+
             message: 'Дождитесь окончания операции.'
+
         };
 
     }
 
     set({
+
         authLoading: true,
+
         authError: null
+
     });
 
     try {
@@ -282,16 +496,23 @@ async function runAuthAction(set, get, action) {
         const message = error.message ||
             'Не удалось выполнить операцию';
 
-        set({ authError: message });
+        set({
+            authError: message
+        });
 
         return {
+
             success: false,
+
             message
+
         };
 
     } finally {
 
-        set({ authLoading: false });
+        set({
+            authLoading: false
+        });
 
     }
 
@@ -327,11 +548,15 @@ export const useUserStore = create(
 
             authLoading: false,
 
+            profileLoading: false,
+
             authError: null,
 
             setHasHydrated: (value) => {
 
-                set({ hasHydrated: value });
+                set({
+                    hasHydrated: value
+                });
 
             },
 
@@ -347,9 +572,7 @@ export const useUserStore = create(
 
                     if (!saved) {
 
-                        set({
-                            sessionStatus: 'signedOut'
-                        });
+                        set(signedOutState());
 
                         return;
 
@@ -362,21 +585,22 @@ export const useUserStore = create(
                     );
 
                     if (
+
                         !isValidUser(session.user) ||
+
                         expiresAt <= Date.now()
+
                     ) {
 
-                        await SecureStore.deleteItemAsync(
-                            SESSION_KEY
+                        await sessionStorageOperation(() =>
+
+                            SecureStore.deleteItemAsync(
+                                SESSION_KEY
+                            )
+
                         );
 
-                        set({
-                            users: [],
-                            currentUserId: null,
-                            token: null,
-                            expiresAt: null,
-                            sessionStatus: 'signedOut'
-                        });
+                        set(signedOutState());
 
                         return;
 
@@ -388,115 +612,169 @@ export const useUserStore = create(
                     );
 
                     set({
+
                         users: [user],
+
                         currentUserId: user.id,
+
                         token: session.token,
+
                         expiresAt,
+
                         sessionStatus: 'cached'
+
                     });
 
-                } catch (error) {
+                } catch {
 
                     set({
-                        users: [],
-                        currentUserId: null,
-                        token: null,
-                        expiresAt: null,
-                        sessionStatus: 'signedOut',
-                        authError: 'Не удалось восстановить сессию.'
+
+                        ...signedOutState(),
+
+                        authError:
+                            'Не удалось восстановить сессию.'
+
                     });
 
                 } finally {
 
-                    set({ hasHydrated: true });
+                    set({
+                        hasHydrated: true
+                    });
 
                 }
 
-                // Проверяем сессию на сервере в фоне
+                // Получаем актуальный профиль в фоне
 
                 if (get().token) {
-                    get().refreshSession();
+
+                    void get().refreshSession();
+
                 }
 
             },
 
-            // Проверка сохранённой сессии
+            // Получение профиля с сервера
 
             refreshSession: async () => {
 
                 const token = get().token;
 
-                if (!token) return;
+                if (
+
+                    !token ||
+
+                    get().profileLoading ||
+
+                    get().authLoading
+
+                ) {
+
+                    return;
+
+                }
+
+                set({
+                    profileLoading: true
+                });
 
                 try {
 
                     const data = await apiRequest(
-                        '/auth/me',
+                        '/profile',
                         { token }
                     );
 
-                    if (get().token !== token) return;
-
                     if (
-                        !isValidUser(data.user) ||
-                        data.user.id !== get().currentUserId
+                        get().token !== token ||
+                        get().authLoading
                     ) {
 
-                        throw new Error(
-                            'Некорректные данные профиля'
-                        );
+                        return;
 
                     }
 
-                    const user = buildUser(
+                    await saveServerProfile(
                         data.user,
-                        get().localDataByUser
+                        token,
+                        set,
+                        get
                     );
-
-                    set({
-                        users: [user],
-                        sessionStatus: 'online',
-                        authError: null
-                    });
 
                 } catch (error) {
 
-                    if (get().token !== token) return;
+                    if (
+                        get().token !== token ||
+                        get().authLoading
+                    ) {
+
+                        return;
+
+                    }
 
                     // Сервер отклонил сессию
 
                     if (error.status === 401) {
 
-                        try {
+                        await runAuthAction(
+                            set,
+                            get,
 
-                            await SecureStore.deleteItemAsync(
-                                SESSION_KEY
-                            );
+                            async () => {
 
-                        } catch {
+                                try {
 
-                            // Даже при ошибке хранилища
-                            // закрываем текущую сессию
+                                    await sessionStorageOperation(() =>
 
-                        }
+                                        SecureStore.deleteItemAsync(
+                                            SESSION_KEY
+                                        )
 
-                        if (get().token !== token) return;
+                                    );
 
-                        set({
-                            users: [],
-                            currentUserId: null,
-                            token: null,
-                            expiresAt: null,
-                            sessionStatus: 'signedOut',
-                            authError: 'Сессия истекла. Войдите снова.'
-                        });
+                                } catch {
+
+                                    console.log(
+                                        'Не удалось удалить сохранённую сессию.'
+                                    );
+
+                                }
+
+                                set({
+
+                                    ...signedOutState(),
+
+                                    authError:
+                                        'Сессия истекла. Войдите снова.'
+
+                                });
+
+                                return {
+                                    success: true
+                                };
+
+                            }
+
+                        );
 
                     } else {
 
                         // При недоступности API используем кеш
 
                         set({
+
                             sessionStatus: 'unavailable'
+
+                        });
+
+                    }
+
+                } finally {
+
+                    if (get().token === token) {
+
+                        set({
+                            profileLoading: false
                         });
 
                     }
@@ -507,71 +785,113 @@ export const useUserStore = create(
 
             // Регистрация пользователя
 
-            registerUser: (
+            registerUser: async (
                 name,
                 login,
                 password,
                 recoveryWord
-            ) => runAuthAction(set, get, async () => {
+            ) => {
 
-                const data = await apiRequest(
-                    '/auth/register',
-                    {
-                        method: 'POST',
-
-                        body: {
-                            name,
-                            login,
-                            password,
-                            recoveryWord
-                        }
-                    }
-                );
-
-                const user = await saveSession(
-                    data,
+                const result = await runAuthAction(
                     set,
-                    get
+                    get,
+
+                    async () => {
+
+                        const data = await apiRequest(
+                            '/auth/register',
+                            {
+                                method: 'POST',
+
+                                body: {
+                                    name,
+                                    login,
+                                    password,
+                                    recoveryWord
+                                }
+                            }
+                        );
+
+                        const user = await saveSession(
+                            data,
+                            set,
+                            get
+                        );
+
+                        return {
+
+                            success: true,
+
+                            user
+
+                        };
+
+                    }
+
                 );
 
-                return {
-                    success: true,
-                    user
-                };
+                if (result.success) {
 
-            }),
+                    void get().refreshSession();
+
+                }
+
+                return result;
+
+            },
 
             // Вход пользователя
 
-            loginUser: (
+            loginUser: async (
                 login,
                 password
-            ) => runAuthAction(set, get, async () => {
+            ) => {
 
-                const data = await apiRequest(
-                    '/auth/login',
-                    {
-                        method: 'POST',
-
-                        body: {
-                            login,
-                            password
-                        }
-                    }
-                );
-
-                const user = await saveSession(
-                    data,
+                const result = await runAuthAction(
                     set,
-                    get
+                    get,
+
+                    async () => {
+
+                        const data = await apiRequest(
+                            '/auth/login',
+                            {
+                                method: 'POST',
+
+                                body: {
+                                    login,
+                                    password
+                                }
+                            }
+                        );
+
+                        const user = await saveSession(
+                            data,
+                            set,
+                            get
+                        );
+
+                        return {
+
+                            success: true,
+
+                            user
+
+                        };
+
+                    }
+
                 );
 
-                return {
-                    success: true,
-                    user
-                };
+                if (result.success) {
 
-            }),
+                    void get().refreshSession();
+
+                }
+
+                return result;
+
+            },
 
             // Проверка кодовой фразы
 
@@ -593,8 +913,11 @@ export const useUserStore = create(
                 );
 
                 if (
+
                     typeof data.resetToken !== 'string' ||
+
                     !data.resetToken
+
                 ) {
 
                     throw new Error(
@@ -604,8 +927,11 @@ export const useUserStore = create(
                 }
 
                 return {
+
                     success: true,
+
                     resetToken: data.resetToken
+
                 };
 
             }),
@@ -630,8 +956,11 @@ export const useUserStore = create(
                 );
 
                 return {
+
                     success: true,
+
                     message: data.message
+
                 };
 
             }),
@@ -651,69 +980,139 @@ export const useUserStore = create(
 
             },
 
-            // Предварительное обновление профиля
-            // Серверное редактирование подключим отдельно
+            // Серверное обновление профиля
 
-            updateProfile: (changes) => {
+            updateProfile: (changes) =>
 
-                const user = get().getCurrentUser();
+                runAuthAction(set, get, async () => {
 
-                if (!user) {
+                    const user = get().getCurrentUser();
 
-                    return {
-                        success: false,
-                        message: 'Пользователь не авторизован.'
-                    };
+                    const token = get().token;
 
-                }
+                    if (!user || !token) {
 
-                if (
-                    (
-                        changes.name !== undefined &&
-                        changes.name.trim() !== user.name
-                    ) ||
-                    (
-                        changes.login !== undefined &&
-                        changes.login.trim() !== user.login
-                    )
-                ) {
-
-                    return {
-                        success: false,
-                        message: 'Серверное редактирование профиля ещё не подключено.'
-                    };
-
-                }
-
-                const updatedUser = {
-                    ...user,
-
-                    interests: changes.interests ??
-                        user.interests
-                };
-
-                set(state => ({
-
-                    users: [updatedUser],
-
-                    localDataByUser: {
-
-                        ...state.localDataByUser,
-
-                        [user.id]: {
-                            interests: updatedUser.interests,
-                            statistics: updatedUser.statistics
-                        }
+                        throw new Error(
+                            'Пользователь не авторизован.'
+                        );
 
                     }
 
-                }));
+                    if (get().profileLoading) {
 
-                return {
-                    success: true
-                };
+                        throw new Error(
+                            'Дождитесь загрузки профиля.'
+                        );
 
-            },
+                    }
+
+                    const body = {};
+
+                    // Обновление имени
+
+                    if (changes.name !== undefined) {
+
+                        body.name = changes.name.trim();
+
+                    }
+
+                    // Обновление логина
+
+                    if (changes.login !== undefined) {
+
+                        body.login = changes.login.trim();
+
+                    }
+
+                    // Обновление интересов
+
+                    if (changes.interests !== undefined) {
+
+                        body.interests = changes.interests;
+
+                    }
+
+                    // Отправка запроса на сервер
+
+                    let data;
+
+                    try {
+
+                        data = await apiRequest(
+                            '/profile',
+                            {
+                                method: 'PATCH',
+
+                                token,
+
+                                body
+                            }
+                        );
+
+                    } catch (error) {
+
+                        if (
+                            error.status === 401 &&
+                            get().token === token
+                        ) {
+
+                            try {
+
+                                await sessionStorageOperation(() =>
+
+                                    SecureStore.deleteItemAsync(
+                                        SESSION_KEY
+                                    )
+
+                                );
+
+                            } catch {
+
+                                console.log(
+                                    'Не удалось удалить сохранённую сессию.'
+                                );
+
+                            }
+
+                            set(signedOutState());
+
+                        }
+
+                        throw error;
+
+                    }
+
+                    if (get().token !== token) {
+
+                        throw new Error(
+                            'Сессия пользователя изменилась.'
+                        );
+
+                    }
+
+                    const result = await saveServerProfile(
+                        data.user,
+                        token,
+                        set,
+                        get
+                    );
+
+                    return {
+
+                        success: true,
+
+                        user: result.user,
+
+                        message: result.cacheSaved
+
+                            ? data.message ||
+                                'Изменения профиля сохранены.'
+
+                            : 'Профиль сохранён на сервере, но не удалось обновить защищённую копию на устройстве.'
+
+                    };
+
+                }),
 
             // Увеличение счётчика активности
 
@@ -724,12 +1123,17 @@ export const useUserStore = create(
                 if (!user) return;
 
                 if (
+
                     type !== 'quotes' &&
+
                     type !== 'affirmations'
+
                 ) return;
 
                 const field = type === 'quotes'
+
                     ? 'viewedQuotes'
+
                     : 'viewedAffirmations';
 
                 const updatedUser = {
@@ -737,10 +1141,12 @@ export const useUserStore = create(
                     ...user,
 
                     statistics: {
+
                         ...user.statistics,
 
                         [field]:
                             (user.statistics[field] || 0) + 1
+
                     }
 
                 };
@@ -754,8 +1160,11 @@ export const useUserStore = create(
                         ...state.localDataByUser,
 
                         [user.id]: {
+
                             interests: updatedUser.interests,
+
                             statistics: updatedUser.statistics
+
                         }
 
                     }
@@ -767,23 +1176,29 @@ export const useUserStore = create(
             // Выход из аккаунта на устройстве
 
             logout: async () =>
+
                 runAuthAction(set, get, async () => {
 
-                    await SecureStore.deleteItemAsync(
-                        SESSION_KEY
+                    await sessionStorageOperation(() =>
+
+                        SecureStore.deleteItemAsync(
+                            SESSION_KEY
+                        )
+
                     );
 
                     set({
-                        users: [],
-                        currentUserId: null,
-                        token: null,
-                        expiresAt: null,
-                        sessionStatus: 'signedOut',
+
+                        ...signedOutState(),
+
                         authError: null
+
                     });
 
                     return {
+
                         success: true
+
                     };
 
                 })
@@ -800,8 +1215,7 @@ export const useUserStore = create(
                 () => AsyncStorage
             ),
 
-            // Токен и активная сессия
-            // не сохраняются в AsyncStorage
+            // Токен сохраняется только в SecureStore
 
             partialize: (state) => ({
 
@@ -812,6 +1226,7 @@ export const useUserStore = create(
             // Восстановление при запуске
 
             onRehydrateStorage: (initialState) =>
+
                 (state, error) => {
 
                     if (error) {
