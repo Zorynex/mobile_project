@@ -1,6 +1,7 @@
 const express = require('express');
 
 const pool = require('./db');
+const authRoutes = require('./routes/auth');
 
 const app = express();
 
@@ -9,6 +10,10 @@ const PORT = Number(process.env.PORT) || 3000;
 // Поддержка JSON
 
 app.use(express.json());
+
+// Маршруты авторизации
+
+app.use('/api/auth', authRoutes);
 
 // Главная страница API
 
