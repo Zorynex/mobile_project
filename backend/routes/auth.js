@@ -63,6 +63,35 @@ const loginLimiter = rateLimit({
 
 });
 
+// Ограничение попыток восстановления пароля
+
+const recoveryLimiter = rateLimit({
+
+    windowMs: 15 * 60 * 1000,
+
+    limit: 5,
+
+    keyGenerator: (req) => {
+
+        const login = req.body?.login;
+
+        return typeof login === 'string'
+            ? login.trim().toLowerCase().slice(0, 50)
+            : 'unknown';
+
+    },
+
+    skipSuccessfulRequests: true,
+
+    standardHeaders: true,
+    legacyHeaders: false,
+
+    message: {
+        message: 'Слишком много попыток восстановления. Попробуйте позже.'
+    }
+
+});
+
 // Проверка настройки авторизации
 
 router.use((req, res, next) => {
@@ -84,7 +113,7 @@ router.use((req, res, next) => {
 
 });
 
-// Создание токена
+// Создание токена авторизации
 
 function createToken(user) {
 
@@ -390,5 +419,282 @@ router.get('/me', requireAuth, (req, res) => {
     });
 
 });
+
+// Проверка кодовой фразы
+
+router.post(
+    '/recovery',
+    authLimiter,
+    recoveryLimiter,
+    async (req, res) => {
+
+        try {
+
+            const {
+                login,
+                recoveryWord
+            } = req.body || {};
+
+            if (
+                typeof login !== 'string' ||
+                !isValidLogin(login.trim()) ||
+                !isValidSecret(recoveryWord)
+            ) {
+
+                return res.status(400).json({
+                    message: 'Введите логин и корректную кодовую фразу'
+                });
+
+            }
+
+            // Поиск пользователя
+
+            const result = await pool.query(`
+                SELECT
+                    id,
+                    recovery_hash,
+                    token_version
+                FROM users
+                WHERE LOWER(login) = LOWER($1)
+            `, [login.trim()]);
+
+            const user = result.rows[0];
+
+            // Проверка кодовой фразы
+
+            const isRecoveryValid = await verifyPassword(
+                recoveryWord,
+                user?.recovery_hash || dummyHash
+            );
+
+            if (!user || !isRecoveryValid) {
+
+                return res.status(401).json({
+                    message: 'Неверный логин или кодовая фраза'
+                });
+
+            }
+
+            // Создание временного токена восстановления
+
+            const resetToken = jwt.sign(
+
+                {
+                    purpose: 'reset-password',
+                    version: user.token_version
+                },
+
+                process.env.JWT_SECRET,
+
+                {
+                    algorithm: 'HS256',
+                    subject: user.id,
+                    issuer: 'mindflow-api',
+                    audience: 'mindflow-password-reset',
+                    expiresIn: '10m'
+                }
+
+            );
+
+            res.json({
+
+                message: 'Кодовая фраза подтверждена',
+
+                resetToken
+
+            });
+
+        } catch (error) {
+
+            console.error(
+                'Ошибка восстановления пароля:',
+                error.code || error.name
+            );
+
+            res.status(500).json({
+                message: 'Не удалось восстановить пароль'
+            });
+
+        }
+
+    }
+);
+
+// Установка нового пароля
+
+router.post(
+    '/reset-password',
+    authLimiter,
+    async (req, res) => {
+
+        try {
+
+            const {
+                resetToken,
+                newPassword
+            } = req.body || {};
+
+            if (
+                typeof resetToken !== 'string' ||
+                !resetToken
+            ) {
+
+                return res.status(400).json({
+                    message: 'Необходим токен восстановления'
+                });
+
+            }
+
+            if (!isValidSecret(newPassword)) {
+
+                return res.status(400).json({
+                    message: 'Пароль должен содержать от 15 до 128 символов'
+                });
+
+            }
+
+            // Проверка токена восстановления
+
+            let decoded;
+
+            try {
+
+                decoded = jwt.verify(
+
+                    resetToken,
+
+                    process.env.JWT_SECRET,
+
+                    {
+                        algorithms: ['HS256'],
+                        issuer: 'mindflow-api',
+                        audience: 'mindflow-password-reset'
+                    }
+
+                );
+
+                if (
+                    decoded.purpose !== 'reset-password' ||
+                    typeof decoded.sub !== 'string' ||
+                    !Number.isInteger(decoded.version)
+                ) {
+
+                    throw new Error('Invalid reset token');
+
+                }
+
+            } catch (error) {
+
+                return res.status(401).json({
+                    message: 'Токен восстановления недействителен или истёк'
+                });
+
+            }
+
+            // Получение пользователя
+
+            const result = await pool.query(`
+                SELECT
+                    id,
+                    password_hash,
+                    recovery_hash,
+                    token_version
+                FROM users
+                WHERE id = $1
+            `, [decoded.sub]);
+
+            const user = result.rows[0];
+
+            if (
+                !user ||
+                user.token_version !== decoded.version
+            ) {
+
+                return res.status(401).json({
+                    message: 'Токен восстановления недействителен или уже использован'
+                });
+
+            }
+
+            // Проверка отличия от старого пароля
+
+            const isOldPassword = await verifyPassword(
+                newPassword,
+                user.password_hash
+            );
+
+            if (isOldPassword) {
+
+                return res.status(400).json({
+                    message: 'Новый пароль должен отличаться от старого'
+                });
+
+            }
+
+            // Проверка отличия от кодовой фразы
+
+            const isRecoveryWord = await verifyPassword(
+                newPassword,
+                user.recovery_hash
+            );
+
+            if (isRecoveryWord) {
+
+                return res.status(400).json({
+                    message: 'Пароль и кодовая фраза должны отличаться'
+                });
+
+            }
+
+            // Хеширование нового пароля
+
+            const passwordHash =
+                await hashPassword(newPassword);
+
+            // Обновление пароля и аннулирование прежних токенов
+
+            const updatedUser = await pool.query(`
+                UPDATE users
+                SET
+                    password_hash = $1,
+                    token_version = token_version + 1
+                WHERE id = $2
+                    AND token_version = $3
+                RETURNING id
+            `, [
+                passwordHash,
+                user.id,
+                decoded.version
+            ]);
+
+            if (updatedUser.rowCount === 0) {
+
+                return res.status(401).json({
+                    message: 'Токен восстановления уже использован'
+                });
+
+            }
+
+            res.json({
+                message: 'Пароль успешно изменён'
+            });
+
+        } catch (error) {
+
+            console.error(
+                'Ошибка изменения пароля:',
+                error.code || error.name
+            );
+
+            res.status(500).json({
+                message: 'Не удалось изменить пароль'
+            });
+
+        }
+
+    }
+);
+
+// Экспорт маршрутов авторизации
 
 module.exports = router;
