@@ -9,28 +9,60 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useUserStore } from './useUserStore';
 
-// Адрес API
+// Адреса API
 
 const API_URL =
     'https://mindflow-api-ayv3.onrender.com/api/content';
 
-const GUEST_KEY = 'guest';
+const FAVORITES_API_URL =
+    'https://mindflow-api-ayv3.onrender.com/api/favorites';
+
 const EMPTY_FAVORITES = [];
 
-// Получение ключа текущего пользователя
+// Защита от одновременной синхронизации
 
-function getFavoritesKey() {
+const syncingUsers = new Set();
 
-    const { currentUserId, hasHydrated } =
-        useUserStore.getState();
+// Получение текущей сессии
 
-    if (!hasHydrated) {
+function getSession() {
+
+    const {
+        currentUserId,
+        token,
+        hasHydrated
+    } = useUserStore.getState();
+
+    if (!hasHydrated || !currentUserId || !token) {
         return null;
     }
 
-    return currentUserId
-        ? `user:${currentUserId}`
-        : GUEST_KEY;
+    return {
+        key: `user:${currentUserId}`,
+        token
+    };
+
+}
+
+// Проверка актуальности сессии
+
+function isCurrentSession(session) {
+
+    const current = getSession();
+
+    return Boolean(
+        current &&
+        current.key === session.key &&
+        current.token === session.token
+    );
+
+}
+
+// Получение ключа пользователя
+
+function getFavoritesKey() {
+
+    return getSession()?.key || null;
 
 }
 
@@ -62,6 +94,78 @@ function isValidContent(data) {
 
 }
 
+// Запросы к API избранного
+
+async function favoritesRequest(
+    path,
+    token,
+    method = 'GET'
+) {
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(() => {
+        controller.abort();
+    }, 90000);
+
+    try {
+
+        const response = await fetch(
+            `${FAVORITES_API_URL}${path}`,
+            {
+                method,
+
+                headers: {
+                    Accept: 'application/json',
+                    Authorization: `Bearer ${token}`
+                },
+
+                signal: controller.signal
+            }
+        );
+
+        if (!response.ok) {
+
+            const error = new Error(
+                `Ошибка HTTP: ${response.status}`
+            );
+
+            error.status = response.status;
+
+            throw error;
+
+        }
+
+        return await response.json();
+
+    } finally {
+
+        clearTimeout(timeout);
+
+    }
+
+}
+
+// Применение локальных изменений к списку
+
+function applyPendingChanges(favorites, pending) {
+
+    const result = new Set(favorites);
+
+    Object.entries(pending).forEach(([id, selected]) => {
+
+        if (selected) {
+            result.add(id);
+        } else {
+            result.delete(id);
+        }
+
+    });
+
+    return [...result];
+
+}
+
 export const useContentStore = create(
 
     persist(
@@ -73,13 +177,21 @@ export const useContentStore = create(
             items: [],
 
             favorites: EMPTY_FAVORITES,
+
             favoritesByUser: {},
 
+            pendingFavoritesByUser: {},
+
+            favoritesSyncError: null,
+
             loading: false,
+
             networkError: null,
 
             dataSource: 'none',
+
             hasCachedContent: false,
+
             hasHydrated: false,
 
             // Завершение восстановления данных
@@ -87,17 +199,20 @@ export const useContentStore = create(
             setHasHydrated: (value) => {
 
                 set(state => ({
+
                     hasHydrated: value,
+
                     favorites: getActiveFavorites(
                         state.favoritesByUser
                     )
+
                 }));
 
             },
 
-            // Синхронизация избранного
+            // Обновление активного пользователя
 
-            syncFavorites: () => {
+            syncActiveFavorites: () => {
 
                 if (!get().hasHydrated) {
                     return;
@@ -107,39 +222,291 @@ export const useContentStore = create(
                     get().favoritesByUser
                 );
 
-                if (get().favorites !== favorites) {
-                    set({ favorites });
+                set({
+                    favorites,
+                    favoritesSyncError: null
+                });
+
+            },
+
+            // Синхронизация избранного с сервером
+
+            syncFavorites: async () => {
+
+                const session = getSession();
+
+                if (
+                    !session ||
+                    !get().hasHydrated ||
+                    syncingUsers.has(session.key)
+                ) {
+                    return;
+                }
+
+                const { key, token } = session;
+
+                syncingUsers.add(key);
+
+                try {
+
+                    while (isCurrentSession(session)) {
+
+                        const pending =
+
+                            get().pendingFavoritesByUser[key] || {};
+
+                        const entries = Object.entries(pending);
+
+                        // Отправка накопленных изменений
+
+                        if (entries.length > 0) {
+
+                            for (const [id, selected] of entries) {
+
+                                if (!isCurrentSession(session)) {
+                                    return;
+                                }
+
+                                const latest =
+
+                                    get().pendingFavoritesByUser[key]
+                                        || {};
+
+                                // Пропускаем устаревшие действия
+
+                                if (latest[id] !== selected) {
+                                    continue;
+                                }
+
+                                let materialMissing = false;
+
+                                try {
+
+                                    await favoritesRequest(
+                                        `/${encodeURIComponent(id)}`,
+                                        token,
+                                        selected
+                                            ? 'PUT'
+                                            : 'DELETE'
+                                    );
+
+                                } catch (error) {
+
+                                    // Материал удалён с сервера
+
+                                    if (
+                                        error.status === 404 &&
+                                        selected
+                                    ) {
+
+                                        materialMissing = true;
+
+                                    } else {
+
+                                        throw error;
+
+                                    }
+
+                                }
+
+                                if (!isCurrentSession(session)) {
+                                    return;
+                                }
+
+                                // Удаление подтверждённого действия
+
+                                set(state => {
+
+                                    const currentPending = {
+
+                                        ...state.pendingFavoritesByUser[key]
+
+                                    };
+
+                                    if (
+                                        currentPending[id] !== selected
+                                    ) {
+
+                                        return state;
+
+                                    }
+
+                                    delete currentPending[id];
+
+                                    const currentFavorites =
+
+                                        state.favoritesByUser[key] || [];
+
+                                    const updatedFavorites = materialMissing
+
+                                        ? currentFavorites.filter(
+                                            favoriteId =>
+                                                favoriteId !== id
+                                        )
+
+                                        : currentFavorites;
+
+                                    return {
+
+                                        favorites: updatedFavorites,
+
+                                        favoritesByUser: {
+
+                                            ...state.favoritesByUser,
+
+                                            [key]: updatedFavorites
+
+                                        },
+
+                                        pendingFavoritesByUser: {
+
+                                            ...state.pendingFavoritesByUser,
+
+                                            [key]: currentPending
+
+                                        }
+
+                                    };
+
+                                });
+
+                            }
+
+                            // Проверяем новые действия пользователя
+
+                            continue;
+
+                        }
+
+                        // Получение актуального списка с сервера
+
+                        const data = await favoritesRequest(
+                            '',
+                            token
+                        );
+
+                        if (!isCurrentSession(session)) {
+                            return;
+                        }
+
+                        if (
+                            !Array.isArray(data.favorites) ||
+                            !data.favorites.every(
+                                id => typeof id === 'string'
+                            )
+                        ) {
+
+                            throw new Error(
+                                'Некорректный формат избранного'
+                            );
+
+                        }
+
+                        set(state => {
+
+                            const pendingChanges =
+
+                                state.pendingFavoritesByUser[key] || {};
+
+                            const favorites = applyPendingChanges(
+                                data.favorites,
+                                pendingChanges
+                            );
+
+                            return {
+
+                                favorites,
+
+                                favoritesByUser: {
+
+                                    ...state.favoritesByUser,
+
+                                    [key]: favorites
+
+                                },
+
+                                favoritesSyncError: null
+
+                            };
+
+                        });
+
+                        // Если новых изменений нет,
+                        // синхронизация завершена
+
+                        const remaining =
+
+                            get().pendingFavoritesByUser[key] || {};
+
+                        if (Object.keys(remaining).length === 0) {
+
+                            break;
+
+                        }
+
+                    }
+
+                } catch (error) {
+
+                    if (isCurrentSession(session)) {
+
+                        set({
+                            favoritesSyncError: error.message
+                        });
+
+                        console.log(
+                            'Избранное: синхронизация отложена.',
+                            error.message
+                        );
+
+                    }
+
+                } finally {
+
+                    syncingUsers.delete(key);
+
                 }
 
             },
 
-            // READ — загрузка материалов через API
+            // Загрузка материалов через API
 
             loadContent: async () => {
 
                 if (!get().hasHydrated || get().loading) {
+
                     return get().items;
+
                 }
 
                 set({
+
                     loading: true,
+
                     networkError: null
+
                 });
 
                 const controller = new AbortController();
 
                 const timeout = setTimeout(() => {
+
                     controller.abort();
+
                 }, 90000);
 
                 try {
 
                     const response = await fetch(API_URL, {
+
                         method: 'GET',
+
                         headers: {
                             Accept: 'application/json'
                         },
+
                         signal: controller.signal
+
                     });
 
                     if (!response.ok) {
@@ -152,8 +519,6 @@ export const useContentStore = create(
 
                     const data = await response.json();
 
-                    // Проверка полученных данных
-
                     if (!isValidContent(data)) {
 
                         throw new Error(
@@ -162,13 +527,18 @@ export const useContentStore = create(
 
                     }
 
-                    // Сохранение материалов с сервера
+                    // Сохранение полученных материалов
 
                     set({
+
                         items: data,
+
                         dataSource: 'api',
+
                         hasCachedContent: true,
+
                         networkError: null
+
                     });
 
                     console.log(
@@ -179,15 +549,16 @@ export const useContentStore = create(
 
                 } catch (error) {
 
-                    // При ошибке сохраняем предыдущий кеш
-
                     const hasCache = get().hasCachedContent;
 
                     set({
+
                         networkError: error.message,
+
                         dataSource: hasCache
                             ? 'cache'
                             : 'none'
+
                     });
 
                     if (hasCache) {
@@ -212,7 +583,9 @@ export const useContentStore = create(
 
                     clearTimeout(timeout);
 
-                    set({ loading: false });
+                    set({
+                        loading: false
+                    });
 
                 }
 
@@ -225,22 +598,24 @@ export const useContentStore = create(
                 const key = getFavoritesKey();
 
                 if (!key || !get().hasHydrated) {
+
                     return;
+
+                }
+
+                if (!get().items.some(item => item.id === id)) {
+
+                    return;
+
                 }
 
                 set(state => {
 
-                    if (!state.items.some(
-                        item => item.id === id
-                    )) {
-                        return state;
-                    }
-
                     const currentFavorites =
+
                         state.favoritesByUser[key] || [];
 
-                    const exists =
-                        currentFavorites.includes(id);
+                    const exists = currentFavorites.includes(id);
 
                     const updatedFavorites = exists
 
@@ -254,15 +629,42 @@ export const useContentStore = create(
                         ];
 
                     return {
+
+                        // Немедленное обновление интерфейса
+
                         favorites: updatedFavorites,
 
                         favoritesByUser: {
+
                             ...state.favoritesByUser,
+
                             [key]: updatedFavorites
+
+                        },
+
+                        // Сохранение действия до синхронизации
+
+                        pendingFavoritesByUser: {
+
+                            ...state.pendingFavoritesByUser,
+
+                            [key]: {
+
+                                ...state.pendingFavoritesByUser[key],
+
+                                [id]: !exists
+
+                            }
+
                         }
+
                     };
 
                 });
+
+                // Отправляем изменения в фоне
+
+                void get().syncFavorites();
 
             },
 
@@ -314,7 +716,7 @@ export const useContentStore = create(
 
             name: 'mindflow-content-storage',
 
-            version: 1,
+            version: 2,
 
             storage: createJSONStorage(
                 () => AsyncStorage
@@ -325,35 +727,80 @@ export const useContentStore = create(
             partialize: (state) => ({
 
                 items: state.items,
+
                 favoritesByUser: state.favoritesByUser,
+
+                pendingFavoritesByUser:
+                    state.pendingFavoritesByUser,
+
                 hasCachedContent: state.hasCachedContent
 
             }),
 
-            // Переход со старого хранилища
+            // Переход на новую версию хранилища
 
             migrate: (persistedState, version) => {
 
-                if (version === 0) {
+                const saved = persistedState || {};
 
-                    const saved = persistedState || {};
+                if (version < 2) {
+
+                    const favoritesByUser =
+
+                        saved.favoritesByUser || {};
+
+                    const pendingFavoritesByUser = {};
+
+                    // Перенос существующего избранного
+                    // серверных аккаунтов
+
+                    Object.entries(favoritesByUser).forEach(
+                        ([key, ids]) => {
+
+                            if (
+                                key.startsWith('user:') &&
+                                Array.isArray(ids)
+                            ) {
+
+                                pendingFavoritesByUser[key] =
+
+                                    Object.fromEntries(
+
+                                        ids
+                                            .filter(
+                                                id =>
+                                                    typeof id === 'string'
+                                            )
+                                            .map(id => [id, true])
+
+                                    );
+
+                            }
+
+                        }
+                    );
 
                     return {
 
-                        items: [],
+                        items: version === 0
+                            ? []
+                            : saved.items || [],
 
-                        favoritesByUser:
-                            saved.favoritesByUser || {
-                                [GUEST_KEY]: saved.favorites || []
-                            },
+                        favoritesByUser,
 
-                        hasCachedContent: false
+                        pendingFavoritesByUser,
+
+                        hasCachedContent: version === 0
+
+                            ? false
+
+                            : saved.hasCachedContent === true
 
                     };
 
                 }
 
-                return persistedState;
+                return saved;
 
             },
 
@@ -364,12 +811,17 @@ export const useContentStore = create(
                 const saved = persistedState || {};
 
                 const favoritesByUser =
-                    saved.favoritesByUser || {
-                        [GUEST_KEY]: saved.favorites || []
-                    };
+
+                    saved.favoritesByUser || {};
+
+                const pendingFavoritesByUser =
+
+                    saved.pendingFavoritesByUser || {};
 
                 const hasCache =
+
                     saved.hasCachedContent === true &&
+
                     isValidContent(saved.items);
 
                 return {
@@ -388,6 +840,8 @@ export const useContentStore = create(
 
                     favoritesByUser,
 
+                    pendingFavoritesByUser,
+
                     favorites: getActiveFavorites(
                         favoritesByUser
                     )
@@ -399,6 +853,7 @@ export const useContentStore = create(
             // Восстановление при запуске
 
             onRehydrateStorage: (initialState) =>
+
                 (state, error) => {
 
                     if (error) {
@@ -426,11 +881,16 @@ export const useContentStore = create(
 useUserStore.subscribe((state, previousState) => {
 
     if (
+
         state.currentUserId !== previousState.currentUserId ||
-        state.hasHydrated !== previousState.hasHydrated
+
+        state.hasHydrated !== previousState.hasHydrated ||
+
+        state.token !== previousState.token
+
     ) {
 
-        useContentStore.getState().syncFavorites();
+        useContentStore.getState().syncActiveFavorites();
 
     }
 

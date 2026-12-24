@@ -1,9 +1,13 @@
 import React, {
     createContext,
-    useContext
+    useContext,
+    useEffect
 } from 'react';
 
+import { AppState } from 'react-native';
+
 import { useContentStore } from './useContentStore';
+import { useUserStore } from './useUserStore';
 
 const FavoritesContext = createContext(null);
 
@@ -26,6 +30,72 @@ export function FavoritesProvider({ children }) {
     const toggleStoreFavorite = useContentStore(
         state => state.toggleFavorite
     );
+
+    const syncFavorites = useContentStore(
+        state => state.syncFavorites
+    );
+
+    const currentUserId = useUserStore(
+        state => state.currentUserId
+    );
+
+    const token = useUserStore(
+        state => state.token
+    );
+
+    // Автоматическая синхронизация
+
+    useEffect(() => {
+
+        if (!hasHydrated || !currentUserId || !token) {
+            return;
+        }
+
+        // Загрузка избранного при авторизации
+
+        void syncFavorites();
+
+        // Синхронизация при возвращении в приложение
+
+        const subscription = AppState.addEventListener(
+            'change',
+            (nextState) => {
+
+                if (nextState === 'active') {
+
+                    void syncFavorites();
+
+                }
+
+            }
+        );
+
+        // Повторная синхронизация
+
+        const interval = setInterval(() => {
+
+            if (AppState.currentState === 'active') {
+
+                void syncFavorites();
+
+            }
+
+        }, 30000);
+
+        return () => {
+
+            subscription.remove();
+
+            clearInterval(interval);
+
+        };
+
+    }, [
+        hasHydrated,
+        currentUserId,
+        token,
+        syncFavorites
+    ]);
 
     // Получаем полные объекты избранных материалов
 
