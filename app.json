@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "my-app",
-    "slug": "my-app",
+    "name": "MindFlow",
+    "slug": "mindflow",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,19 +10,20 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.zorynex.mindflow",
+      "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#8B61D4",
         "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       }
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
-"plugins": [
-    "expo-font",
-    "expo-secure-store"
-]
+    "plugins": [
+      "expo-font",
+      "expo-secure-store"
+    ]
   }
 }
