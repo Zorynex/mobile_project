@@ -28,6 +28,12 @@ import AppButton from '../components/ui/AppButton';
 
 import { useAppTheme } from '../store/ThemeContext';
 import { useContentStore } from '../store/useContentStore';
+import { useUserStore } from '../store/useUserStore';
+
+// Настройки персонализации
+
+const EMPTY_INTERESTS = [];
+const INTEREST_PRIORITY = 0.8;
 
 // Получение текущей даты
 
@@ -55,9 +61,13 @@ function getCurrentDate() {
 
 }
 
-// Получение случайного материала
+// Получение случайного материала с учётом интересов
 
-function getRandomItem(items, excludedId = null) {
+function getRandomItem(
+    items,
+    excludedId = null,
+    interests = EMPTY_INTERESTS
+) {
 
     if (items.length === 0) {
         return null;
@@ -67,9 +77,38 @@ function getRandomItem(items, excludedId = null) {
         item => item.id !== excludedId
     );
 
-    const source = availableItems.length
+    let source = availableItems.length
         ? availableItems
         : items;
+
+    // Персонализированный подбор
+
+    if (interests.length > 0) {
+
+        const preferredItems = source.filter(
+            item => interests.includes(item.category?.id)
+        );
+
+        const otherItems = source.filter(
+            item => !interests.includes(item.category?.id)
+        );
+
+        if (
+            preferredItems.length > 0 &&
+            otherItems.length > 0
+        ) {
+
+            source = Math.random() < INTEREST_PRIORITY
+                ? preferredItems
+                : otherItems;
+
+        } else if (preferredItems.length > 0) {
+
+            source = preferredItems;
+
+        }
+
+    }
 
     const randomIndex = Math.floor(
         Math.random() * source.length
@@ -82,6 +121,18 @@ function getRandomItem(items, excludedId = null) {
 export default function HomeScreen({ navigation, route }) {
 
     const { palette, theme } = useAppTheme();
+
+    // Интересы текущего пользователя
+
+    const interests = useUserStore(state => {
+
+        const user = state.users.find(
+            item => item.id === state.currentUserId
+        );
+
+        return user?.interests ?? EMPTY_INTERESTS;
+
+    });
 
     // Данные из Zustand
 
@@ -134,6 +185,12 @@ export default function HomeScreen({ navigation, route }) {
     // Выбранная категория
 
     const selectedCategory = route?.params?.category;
+
+    // Ручной выбор категории важнее персонализации
+
+    const activeInterests = selectedCategory
+        ? EMPTY_INTERESTS
+        : interests;
 
     // Фоновое обновление материалов
 
@@ -243,13 +300,19 @@ export default function HomeScreen({ navigation, route }) {
             item => item.id === currentId
         );
 
+        // Предотвращаем резкие переключения материала
+
         if (existingItem) {
             return existingItem;
         }
 
-        return getRandomItem(currentItems);
+        return getRandomItem(
+            currentItems,
+            null,
+            activeInterests
+        );
 
-    }, [currentItems, currentId]);
+    }, [currentItems, currentId, activeInterests]);
 
     // Сохранение выбранного материала
 
@@ -301,16 +364,19 @@ export default function HomeScreen({ navigation, route }) {
     // Переключение типа материала
 
     function changeContent(type) {
+
         setContentType(type);
+
     }
 
-    // Следующий случайный материал
+    // Следующий материал с учётом интересов
 
     function nextContent() {
 
         const randomItem = getRandomItem(
             currentItems,
-            currentItem?.id
+            currentItem?.id,
+            activeInterests
         );
 
         if (randomItem) {
@@ -348,10 +414,8 @@ export default function HomeScreen({ navigation, route }) {
         try {
 
             await Share.share({
-
                 message:
                     `${currentItem.text}\n\nMindFlow — Вдохновение в каждом дне`
-
             });
 
         } catch (error) {
@@ -408,21 +472,27 @@ export default function HomeScreen({ navigation, route }) {
                     styles.date,
                     { color: palette.secondary }
                 ]}>
+
                     {getCurrentDate()}
+
                 </Text>
 
                 <Text style={[
                     styles.greetingTitle,
                     { color: palette.text }
                 ]}>
+
                     Доброе утро!
+
                 </Text>
 
                 <Text style={[
                     styles.greetingSubtitle,
                     { color: palette.secondary }
                 ]}>
+
                     Найдите время для себя.
+
                 </Text>
 
             </View>
@@ -452,7 +522,9 @@ export default function HomeScreen({ navigation, route }) {
                                 : palette.secondary
                         }
                     ]}>
+
                         Цитаты
+
                     </Text>
 
                 </TouchableOpacity>
@@ -477,7 +549,9 @@ export default function HomeScreen({ navigation, route }) {
                                 : palette.secondary
                         }
                     ]}>
+
                         Аффирмации
+
                     </Text>
 
                 </TouchableOpacity>
@@ -494,7 +568,9 @@ export default function HomeScreen({ navigation, route }) {
                         styles.filterLabel,
                         { color: palette.secondary }
                     ]}>
+
                         {categoryName}
+
                     </Text>
 
                     <TouchableOpacity
@@ -505,7 +581,9 @@ export default function HomeScreen({ navigation, route }) {
                             styles.clearFilter,
                             { color: palette.primary }
                         ]}>
+
                             Сбросить
+
                         </Text>
 
                     </TouchableOpacity>
@@ -545,19 +623,24 @@ export default function HomeScreen({ navigation, route }) {
                             styles.stateTitle,
                             { color: palette.text }
                         ]}>
+
                             Не удалось загрузить материалы
+
                         </Text>
 
                         <Text style={[
                             styles.stateText,
                             { color: palette.secondary }
                         ]}>
+
                             {hasCachedContent
 
                                 ? 'Проверьте подключение к сети и повторите попытку.'
 
                                 : 'Для первой загрузки материалов необходимо подключение к интернету. Проверьте соединение и повторите попытку.'
+
                             }
+
                         </Text>
 
                     </View>
@@ -575,7 +658,9 @@ export default function HomeScreen({ navigation, route }) {
                             styles.stateText,
                             { color: palette.secondary }
                         ]}>
+
                             Загрузка материалов...
+
                         </Text>
 
                     </View>
@@ -597,7 +682,9 @@ export default function HomeScreen({ navigation, route }) {
                                     styles.categoryText,
                                     { color: palette.primary }
                                 ]}>
+
                                     {currentItem.category.name}
+
                                 </Text>
 
                             </View>
@@ -606,9 +693,11 @@ export default function HomeScreen({ navigation, route }) {
                                 styles.dayLabel,
                                 { color: palette.secondary }
                             ]}>
+
                                 {contentType === 'quotes'
                                     ? 'Цитата дня'
                                     : 'Аффирмация дня'}
+
                             </Text>
 
                         </View>
@@ -621,14 +710,18 @@ export default function HomeScreen({ navigation, route }) {
                                 styles.quoteMark,
                                 { color: palette.primary }
                             ]}>
+
                                 “
+
                             </Text>
 
                             <Text style={[
                                 styles.quoteText,
                                 { color: palette.text }
                             ]}>
+
                                 {currentItem.text}
+
                             </Text>
 
                         </View>
@@ -680,7 +773,9 @@ export default function HomeScreen({ navigation, route }) {
                             styles.stateText,
                             { color: palette.secondary }
                         ]}>
+
                             Материалы не найдены.
+
                         </Text>
 
                     </View>
