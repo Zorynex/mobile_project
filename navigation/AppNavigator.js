@@ -30,8 +30,7 @@ import SettingsScreen from '../screens/SettingsScreen';
 // Дополнительные настройки
 
 import AppearanceScreen from '../screens/AppearanceScreen';
-import NotificationsScreen from '../screens/NotificationsScreen';
-import WidgetsScreen from '../screens/WidgetsScreen';
+import AboutScreen from '../screens/AboutScreen';
 
 // Авторизация и профиль
 
@@ -49,10 +48,7 @@ import ComponentTestScreen from '../screens/ComponentTestScreen';
 
 import { useAppTheme } from '../store/ThemeContext';
 import { useUserStore } from '../store/useUserStore';
-
 import { FavoritesProvider } from '../store/FavoritesContext';
-import { WidgetProvider } from '../store/WidgetContext';
-import { NotificationProvider } from '../store/NotificationContext';
 
 const Tab = createBottomTabNavigator();
 const Stack = createNativeStackNavigator();
@@ -226,114 +222,99 @@ export default function AppNavigator() {
 
         <FavoritesProvider>
 
-            <WidgetProvider>
+            <NavigationContainer
+                theme={navigationTheme}
+            >
 
-                <NotificationProvider>
+                <Stack.Navigator
+                    screenOptions={{
 
-                    <NavigationContainer
-                        theme={navigationTheme}
-                    >
+                        headerShown: false,
 
-                        <Stack.Navigator
-                            screenOptions={{
+                        animation: 'fade_from_bottom',
+                        presentation: 'card',
+                        freezeOnBlur: false,
 
-                                headerShown: false,
+                        contentStyle: {
+                            backgroundColor:
+                                palette.background
+                        }
 
-                                animation: 'fade_from_bottom',
+                    }}
+                >
 
-                                presentation: 'card',
+                    {isAuthenticated ? (
 
-                                freezeOnBlur: false,
+                        <>
 
-                                contentStyle: {
-                                    backgroundColor:
-                                        palette.background
-                                }
+                            {/* Основное приложение */}
 
-                            }}
-                        >
+                            <Stack.Screen
+                                name="Main"
+                                component={BottomTabs}
+                            />
 
-                            {isAuthenticated ? (
+                            {/* Настройки */}
 
-                                <>
+                            <Stack.Screen
+                                name="Appearance"
+                                component={AppearanceScreen}
+                            />
 
-                                    {/* Основное приложение */}
+                            <Stack.Screen
+                                name="About"
+                                component={AboutScreen}
+                            />
 
-                                    <Stack.Screen
-                                        name="Main"
-                                        component={BottomTabs}
-                                    />
+                            {/* Профиль */}
 
-                                    {/* Настройки */}
+                            <Stack.Screen
+                                name="Profile"
+                                component={ProfileScreen}
+                            />
 
-                                    <Stack.Screen
-                                        name="Appearance"
-                                        component={AppearanceScreen}
-                                    />
+                            {/* Тестирование компонентов */}
 
-                                    <Stack.Screen
-                                        name="Notifications"
-                                        component={NotificationsScreen}
-                                    />
+                            <Stack.Screen
+                                name="InputTest"
+                                component={ComponentTestScreen}
+                            />
 
-                                    <Stack.Screen
-                                        name="Widgets"
-                                        component={WidgetsScreen}
-                                    />
+                        </>
 
-                                    {/* Профиль */}
+                    ) : (
 
-                                    <Stack.Screen
-                                        name="Profile"
-                                        component={ProfileScreen}
-                                    />
+                        <>
 
-                                    {/* Тестирование компонентов */}
+                            {/* Авторизация */}
 
-                                    <Stack.Screen
-                                        name="InputTest"
-                                        component={ComponentTestScreen}
-                                    />
+                            <Stack.Screen
+                                name="Login"
+                                component={LoginScreen}
+                            />
 
-                                </>
+                            <Stack.Screen
+                                name="Register"
+                                component={RegisterScreen}
+                            />
 
-                            ) : (
+                            <Stack.Screen
+                                name="ForgotPassword"
+                                component={ForgotPasswordScreen}
+                            />
 
-                                <>
+                            <Stack.Screen
+                                name="ResetPassword"
+                                component={ResetPasswordScreen}
+                            />
 
-                                    {/* Авторизация */}
+                        </>
 
-                                    <Stack.Screen
-                                        name="Login"
-                                        component={LoginScreen}
-                                    />
+                    )}
 
-                                    <Stack.Screen
-                                        name="Register"
-                                        component={RegisterScreen}
-                                    />
+                </Stack.Navigator>
 
-                                    <Stack.Screen
-                                        name="ForgotPassword"
-                                        component={ForgotPasswordScreen}
-                                    />
-
-                                    <Stack.Screen
-                                        name="ResetPassword"
-                                        component={ResetPasswordScreen}
-                                    />
-
-                                </>
-
-                            )}
-
-                        </Stack.Navigator>
-
-                    </NavigationContainer>
-
-                </NotificationProvider>
-
-            </WidgetProvider>
+            </NavigationContainer>
 
         </FavoritesProvider>
 
